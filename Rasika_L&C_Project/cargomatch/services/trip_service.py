@@ -1,13 +1,12 @@
 import logging
-from datetime import date
 
 from cargomatch.errors import EligibilityError, ForbiddenError, NotFoundError, ValidationError
-from cargomatch.models.fleet import VEHICLE_DOCUMENT_TYPES, VERIFIED, Driver, Vehicle
+from cargomatch.models.fleet import Driver, Vehicle
 from cargomatch.models.trip import NewTrip, Trip
 from cargomatch.repositories.document_repository import DocumentRepository
 from cargomatch.repositories.fleet_repository import FleetRepository
 from cargomatch.repositories.trip_repository import TripRepository
-from cargomatch.services.fleet_service import is_expired
+from cargomatch.services.papers import ensure_driver_ready, ensure_vehicle_ready
 from cargomatch.services.validation import (
     require_datetime,
     require_location,
@@ -33,8 +32,9 @@ class TripService:
     def post_trip(self, provider_id: int, details: NewTrip) -> Trip:
         vehicle = self._owned_vehicle(provider_id, details.registration_number)
         driver = self._owned_driver(provider_id, details.driver_phone)
-        self._ensure_vehicle_ready(vehicle)
-        self._ensure_driver_ready(driver)
+        ensure_vehicle_ready(self._documents, vehicle)
+        ensure_driver_ready(self._documents, driver)
+        self._ensure_free(vehicle, driver)
         trip = Trip(
             id=0,
             provider_id=provider_id,
@@ -66,34 +66,15 @@ class TripService:
             raise ForbiddenError("You can use only your own drivers")
         return driver
 
-    def _ensure_vehicle_ready(self, vehicle: Vehicle) -> None:
-        documents = self._documents.list_vehicle_documents(vehicle.id)
-        found = {document.document_type: document for document in documents}
-        today = date.today()
-        for document_type in VEHICLE_DOCUMENT_TYPES:
-            if document_type not in found:
-                raise EligibilityError(
-                    f"Vehicle {vehicle.registration_number} is missing {document_type} document"
-                )
-            document = found[document_type]
-            if document.status != VERIFIED:
-                raise EligibilityError(
-                    f"Vehicle {vehicle.registration_number} {document_type} document is not verified"
-                )
-            if is_expired(document.expiry_date, today):
-                raise EligibilityError(
-                    f"Vehicle {vehicle.registration_number} {document_type} document has expired"
-                )
-
-    def _ensure_driver_ready(self, driver: Driver) -> None:
-        try:
-            licence = self._documents.find_licence_by_driver(driver.user_id)
-        except NotFoundError as error:
-            raise EligibilityError(f"Driver {driver.phone} has no licence on file") from error
-        if licence.status != VERIFIED:
-            raise EligibilityError(f"Driver {driver.phone} licence is not verified")
-        if is_expired(licence.expiry_date, date.today()):
-            raise EligibilityError(f"Driver {driver.phone} licence has expired")
+    def _ensure_free(self, vehicle: Vehicle, driver: Driver) -> None:
+        if self._trips.has_unfinished_vehicle(vehicle.id):
+            raise EligibilityError(
+                f"Vehicle {vehicle.registration_number} already has an unfinished trip"
+            )
+        if self._trips.has_unfinished_driver(driver.user_id):
+            raise EligibilityError(
+                f"Driver {driver.phone} already has an unfinished trip"
+            )
 
 
 def _known_location(name: str, field: str) -> str:

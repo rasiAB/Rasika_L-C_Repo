@@ -45,7 +45,7 @@ class ConsoleActionTest(unittest.TestCase):
         )
 
     def test_missing_vehicle_returns_to_the_menu(self) -> None:
-        answers = iter(["3", "MH00XX0000", "1", "INS-1", FUTURE, "9"])
+        answers = iter(["3", "MH00XX0000", "1", "INS-1", FUTURE, "15"])
         output = self._run_provider(answers)
 
         self.assertIn("Vehicle not found: MH00XX0000", output)
@@ -62,7 +62,7 @@ class ConsoleActionTest(unittest.TestCase):
                 "2",
                 "2026-12-24 18:00",
                 "45",
-                "9",
+                "15",
             ]
         )
         output = self._run_provider(answers)
@@ -71,7 +71,7 @@ class ConsoleActionTest(unittest.TestCase):
         self.assertEqual(output.count("Provider menu"), 2)
 
     def test_back_leaves_the_trip_form(self) -> None:
-        answers = iter(["7", "back", "9"])
+        answers = iter(["7", "back", "15"])
         output = self._run_provider(answers)
 
         self.assertNotIn("Trip", output)
@@ -82,11 +82,11 @@ class ConsoleActionTest(unittest.TestCase):
             self.session.user_id,
             VehicleDocumentDetails("MH12AB1234", "insurance", "INS-1", PAST),
         )
-        answers = iter(["2", str(document.id), "6"])
+        answers = iter(["2", str(document.id), "7"])
         output = io.StringIO()
         with patch("builtins.input", side_effect=lambda _: next(answers)):
             with redirect_stdout(output):
-                run_admin_menu(self.verification)
+                run_admin_menu(self._admin_app())
 
         text = output.getvalue()
         self.assertIn("has expired and cannot be verified", text)
@@ -94,11 +94,11 @@ class ConsoleActionTest(unittest.TestCase):
 
     def test_pending_list_shows_registration_and_driver_phone(self) -> None:
         self._store_papers(FUTURE)
-        answers = iter(["1", "6"])
+        answers = iter(["1", "7"])
         output = io.StringIO()
         with patch("builtins.input", side_effect=lambda _: next(answers)):
             with redirect_stdout(output):
-                run_admin_menu(self.verification)
+                run_admin_menu(self._admin_app())
 
         text = output.getvalue()
         self.assertIn("MH12AB1234", text)
@@ -119,8 +119,14 @@ class ConsoleActionTest(unittest.TestCase):
         output = io.StringIO()
         with patch("builtins.input", side_effect=lambda _: next(answers)):
             with redirect_stdout(output):
-                run_provider_menu(self.session, self.fleet, self.trips)
+                run_provider_menu(self.session, self._provider_app())
         return output.getvalue()
+
+    def _provider_app(self):
+        return type("App", (), {"fleet": self.fleet, "trips": self.trips})()
+
+    def _admin_app(self):
+        return type("App", (), {"verification": self.verification})()
 
 
 if __name__ == "__main__":

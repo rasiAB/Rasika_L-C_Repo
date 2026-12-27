@@ -12,6 +12,8 @@ class Trip:
     drop_point: str
     arrival_time: datetime
     unload_minutes: int
+    status: str = "posted"
+    delay_minutes: int = 0
 
 
 @dataclass(frozen=True)

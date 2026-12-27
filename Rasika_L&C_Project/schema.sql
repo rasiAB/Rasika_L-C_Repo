@@ -85,3 +85,72 @@ CREATE TABLE IF NOT EXISTS trips (
     unload_minutes INTEGER NOT NULL CHECK (unload_minutes >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE shipments
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'posted'
+        CHECK (status IN (
+            'posted',
+            'held',
+            'booked',
+            'picked_up',
+            'in_transit',
+            'delivered'
+        ));
+
+ALTER TABLE trips
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'posted'
+        CHECK (status IN ('posted', 'in_progress', 'completed'));
+
+ALTER TABLE trips
+    ADD COLUMN IF NOT EXISTS delay_minutes INTEGER NOT NULL DEFAULT 0
+        CHECK (delay_minutes >= 0);
+
+CREATE TABLE IF NOT EXISTS bookings (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    trip_id INTEGER NOT NULL REFERENCES trips (id),
+    shipment_id INTEGER NOT NULL REFERENCES shipments (id),
+    status TEXT NOT NULL CHECK (status IN (
+        'held',
+        'confirmed',
+        'cancelled',
+        'completed'
+    )),
+    hold_expires_at TIMESTAMPTZ,
+    pickup_otp TEXT,
+    delivery_otp TEXT,
+    estimated_cost NUMERIC(12, 2) NOT NULL,
+    extra_distance_km NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    earliest_pickup TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS bookings_one_active_per_shipment
+    ON bookings (shipment_id)
+    WHERE status IN ('held', 'confirmed');
+
+CREATE TABLE IF NOT EXISTS trip_events (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    trip_id INTEGER NOT NULL REFERENCES trips (id),
+    booking_id INTEGER REFERENCES bookings (id),
+    event_type TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users (id),
+    message TEXT NOT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ratings (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    booking_id INTEGER NOT NULL REFERENCES bookings (id),
+    rater_id INTEGER NOT NULL REFERENCES users (id),
+    ratee_id INTEGER NOT NULL REFERENCES users (id),
+    score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (booking_id, rater_id)
+);

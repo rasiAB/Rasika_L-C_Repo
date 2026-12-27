@@ -65,8 +65,8 @@ def _seed() -> None:
         _ensure_driver(fleet, users, provider.user_id)
         _ensure_vehicle(fleet, fleet_repo, provider.user_id)
         _ensure_papers(fleet, documents, verification, fleet_repo, provider.user_id)
-        _ensure_shipment(shipments, shipper.user_id)
         _ensure_trip(trips, provider.user_id)
+        _ensure_shipments(shipments, shipper.user_id)
         print("Sample data is ready")
     finally:
         connection.close()
@@ -136,27 +136,59 @@ def _ensure_papers(
     verification.verify_licence(licence.id)
 
 
-def _ensure_shipment(shipments: ShipmentService, shipper_id: int) -> None:
-    if shipments.list_shipments(shipper_id):
-        return
-    start = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0) + timedelta(days=1)
-    end = start + timedelta(hours=3)
-    shipments.post_shipment(
-        shipper_id,
-        NewShipment(
-            "Cotton bales",
-            "2000",
-            "general",
-            "Pune",
-            "Mumbai",
-            start.strftime("%Y-%m-%d %H:%M"),
-            end.strftime("%Y-%m-%d %H:%M"),
-        ),
-    )
+def _ensure_shipments(shipments: ShipmentService, shipper_id: int) -> None:
+    existing = shipments.list_shipments(shipper_id)
+    pickups = {shipment.pickup_location for shipment in existing}
+    day = datetime.now().replace(hour=19, minute=30, second=0, microsecond=0) + timedelta(days=1)
+    end = day.replace(hour=22, minute=0)
+    if "Mumbai" not in pickups:
+        shipments.post_shipment(
+            shipper_id,
+            NewShipment(
+                "Cotton bales",
+                "2000",
+                "general",
+                "Mumbai",
+                "Pune",
+                day.strftime("%Y-%m-%d %H:%M"),
+                end.strftime("%Y-%m-%d %H:%M"),
+            ),
+        )
+    if "Mumbai Outskirts" not in pickups:
+        shipments.post_shipment(
+            shipper_id,
+            NewShipment(
+                "Machine parts",
+                "1500",
+                "general",
+                "Mumbai Outskirts",
+                "Pune",
+                day.strftime("%Y-%m-%d %H:%M"),
+                end.strftime("%Y-%m-%d %H:%M"),
+            ),
+        )
+    if "Mumbai Far" not in pickups:
+        shipments.post_shipment(
+            shipper_id,
+            NewShipment(
+                "Tiles",
+                "1000",
+                "general",
+                "Mumbai Far",
+                "Pune",
+                day.strftime("%Y-%m-%d %H:%M"),
+                end.strftime("%Y-%m-%d %H:%M"),
+            ),
+        )
 
 
 def _ensure_trip(trips: TripService, provider_id: int) -> None:
-    if trips.list_trips(provider_id):
+    open_trips = [
+        trip
+        for trip in trips.list_trips(provider_id)
+        if trip.status != "completed"
+    ]
+    if open_trips:
         return
     arrival = datetime.now().replace(hour=18, minute=0, second=0, microsecond=0) + timedelta(days=1)
     trips.post_trip(

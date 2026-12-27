@@ -1,6 +1,11 @@
 from copy import copy
+from datetime import datetime
+from decimal import Decimal
 
 from cargomatch.errors import DuplicateError, NotFoundError
+from cargomatch.models.booking import Booking
+from cargomatch.models.notification import Notification
+from cargomatch.models.rating import Rating
 from cargomatch.models.fleet import (
     Driver,
     DriverLicence,
@@ -10,6 +15,7 @@ from cargomatch.models.fleet import (
     VehicleDocument,
 )
 from cargomatch.models.shipment import Shipment
+from cargomatch.models.tracking import TripEvent
 from cargomatch.models.trip import Trip
 from cargomatch.models.user import ADMIN, DRIVER, PROVIDER, SHIPPER, User
 
@@ -260,6 +266,12 @@ class FakeDocumentRepository:
         licence.status = status
         return licence
 
+    def list_vehicle_documents_all(self) -> list[VehicleDocument]:
+        return list(self._vehicle_documents)
+
+    def list_licences(self) -> list[DriverLicence]:
+        return list(self._licences)
+
 
 class FakeShipmentRepository:
     def __init__(self) -> None:
@@ -280,6 +292,25 @@ class FakeShipmentRepository:
             if shipment.shipper_id == shipper_id
         ]
 
+    def find_by_id(self, shipment_id: int) -> Shipment:
+        for shipment in self._shipments:
+            if shipment.id == shipment_id:
+                return shipment
+        raise NotFoundError("Shipment", str(shipment_id))
+
+    def list_posted(self) -> list[Shipment]:
+        return [shipment for shipment in self._shipments if shipment.status == "posted"]
+
+    def update_status(
+        self,
+        shipment_id: int,
+        status: str,
+        commit: bool = True,
+    ) -> Shipment:
+        shipment = self.find_by_id(shipment_id)
+        shipment.status = status
+        return shipment
+
 
 class FakeTripRepository:
     def __init__(self) -> None:
@@ -295,6 +326,210 @@ class FakeTripRepository:
 
     def list_for_provider(self, provider_id: int) -> list[Trip]:
         return [trip for trip in self._trips if trip.provider_id == provider_id]
+
+    def find_by_id(self, trip_id: int) -> Trip:
+        for trip in self._trips:
+            if trip.id == trip_id:
+                return trip
+        raise NotFoundError("Trip", str(trip_id))
+
+    def list_open(self) -> list[Trip]:
+        return [trip for trip in self._trips if trip.status in {"posted", "in_progress"}]
+
+    def has_unfinished_vehicle(self, vehicle_id: int) -> bool:
+        return any(
+            trip.vehicle_id == vehicle_id and trip.status != "completed"
+            for trip in self._trips
+        )
+
+    def has_unfinished_driver(self, driver_id: int) -> bool:
+        return any(
+            trip.driver_id == driver_id and trip.status != "completed"
+            for trip in self._trips
+        )
+
+    def lock(self, trip_id: int) -> Trip:
+        return self.find_by_id(trip_id)
+
+    def update_status(self, trip_id: int, status: str) -> Trip:
+        trip = self.find_by_id(trip_id)
+        trip.status = status
+        return trip
+
+    def add_delay(self, trip_id: int, delay_minutes: int) -> Trip:
+        trip = self.find_by_id(trip_id)
+        trip.delay_minutes += delay_minutes
+        return trip
+
+
+class FakeBookingRepository:
+    def __init__(self, shipments: FakeShipmentRepository) -> None:
+        self._shipments = shipments
+        self._bookings: list[Booking] = []
+        self._next_id = 1
+
+    def save(self, booking: Booking, commit: bool = True) -> Booking:
+        saved = copy(booking)
+        saved.id = self._next_id
+        self._next_id += 1
+        self._bookings.append(saved)
+        return saved
+
+    def find_by_id(self, booking_id: int) -> Booking:
+        for booking in self._bookings:
+            if booking.id == booking_id:
+                return booking
+        raise NotFoundError("Booking", str(booking_id))
+
+    def list_active_for_trip(self, trip_id: int) -> list[Booking]:
+        return [
+            booking
+            for booking in self._bookings
+            if booking.trip_id == trip_id and booking.status in {"held", "confirmed"}
+        ]
+
+    def list_for_shipper(self, shipper_id: int) -> list[Booking]:
+        return [
+            booking
+            for booking in self._bookings
+            if self._shipments.find_by_id(booking.shipment_id).shipper_id == shipper_id
+        ]
+
+    def list_for_driver(self, driver_id: int) -> list[Booking]:
+        return list(self._bookings)
+
+    def list_for_provider(self, provider_id: int) -> list[Booking]:
+        return list(self._bookings)
+
+    def list_completed_for_provider(self, provider_id: int) -> list[Booking]:
+        completed = []
+        for booking in self._bookings:
+            if booking.status != "completed":
+                continue
+            completed.append(booking)
+        return completed
+
+    def list_expired_holds(self, now: datetime) -> list[Booking]:
+        return [
+            booking
+            for booking in self._bookings
+            if booking.status == "held" and booking.hold_expires_at <= now
+        ]
+
+    def used_capacity_kg(self, trip_id: int) -> Decimal:
+        used = Decimal("0")
+        for booking in self.list_active_for_trip(trip_id):
+            used += self._shipments.find_by_id(booking.shipment_id).weight_kg
+        return used
+
+    def find_active_for_shipment(self, shipment_id: int) -> Booking:
+        for booking in self._bookings:
+            if booking.shipment_id == shipment_id and booking.status in {
+                "held",
+                "confirmed",
+            }:
+                return booking
+        raise NotFoundError("Booking", str(shipment_id))
+
+    def update_status(
+        self,
+        booking_id: int,
+        status: str,
+        commit: bool = True,
+    ) -> Booking:
+        booking = self.find_by_id(booking_id)
+        booking.status = status
+        return booking
+
+    def confirm(
+        self,
+        booking_id: int,
+        pickup_otp: str,
+        delivery_otp: str,
+        commit: bool = True,
+    ) -> Booking:
+        booking = self.find_by_id(booking_id)
+        booking.status = "confirmed"
+        booking.pickup_otp = pickup_otp
+        booking.delivery_otp = delivery_otp
+        return booking
+
+    def update_earliest_pickup(
+        self,
+        booking_id: int,
+        earliest_pickup: datetime,
+    ) -> Booking:
+        booking = self.find_by_id(booking_id)
+        booking.earliest_pickup = earliest_pickup
+        return booking
+
+    def commit(self) -> None:
+        return None
+
+    def rollback(self) -> None:
+        return None
+
+
+class FakeEventRepository:
+    def __init__(self) -> None:
+        self._events: list[TripEvent] = []
+        self._next_id = 1
+
+    def save(self, event: TripEvent, commit: bool = True) -> TripEvent:
+        saved = copy(event)
+        saved.id = self._next_id
+        self._next_id += 1
+        self._events.append(saved)
+        return saved
+
+    def list_for_booking(self, booking_id: int) -> list[TripEvent]:
+        return [event for event in self._events if event.booking_id == booking_id]
+
+
+class FakeNotificationRepository:
+    def __init__(self) -> None:
+        self._notifications: list[Notification] = []
+        self._next_id = 1
+
+    def save(self, notification: Notification) -> Notification:
+        saved = copy(notification)
+        saved.id = self._next_id
+        self._next_id += 1
+        self._notifications.append(saved)
+        return saved
+
+    def list_for_user(self, user_id: int) -> list[Notification]:
+        return [
+            notification
+            for notification in self._notifications
+            if notification.user_id == user_id
+        ]
+
+
+class FakeRatingRepository:
+    def __init__(self) -> None:
+        self._ratings: list[Rating] = []
+        self._next_id = 1
+
+    def save(self, rating: Rating) -> Rating:
+        try:
+            self.find_by_booking_and_rater(rating.booking_id, rating.rater_id)
+        except NotFoundError:
+            saved = copy(rating)
+            saved.id = self._next_id
+            self._next_id += 1
+            self._ratings.append(saved)
+            return saved
+        raise DuplicateError("Rating", str(rating.booking_id))
+
+    def find_by_booking_and_rater(self, booking_id: int, rater_id: int) -> Rating:
+        for rating in self._ratings:
+            if rating.booking_id == booking_id and rating.rater_id == rater_id:
+                return rating
+        raise NotFoundError("Rating", f"{booking_id}:{rater_id}")
+
+    def list_for_ratee(self, ratee_id: int) -> list[Rating]:
+        return [rating for rating in self._ratings if rating.ratee_id == ratee_id]
 
 
 

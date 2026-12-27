@@ -39,6 +39,7 @@ class ShipmentService:
             drop_location=drop,
             pickup_window_start=start,
             pickup_window_end=end,
+            status="posted",
         )
         saved = self._shipments.save(shipment)
         logger.info("Shipper %s posted shipment %s", shipper_id, saved.id)

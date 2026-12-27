@@ -21,6 +21,7 @@ class Shipment:
     drop_location: str
     pickup_window_start: datetime
     pickup_window_end: datetime
+    status: str = "posted"
 
 
 @dataclass(frozen=True)

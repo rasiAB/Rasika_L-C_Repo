@@ -1,6 +1,6 @@
 # CargoMatch
 
-CargoMatch is a console application for transport load matching. Shippers post shipments, providers register vehicles and drivers, an admin checks documents, and providers post trips only when those documents are verified and still valid.
+CargoMatch is a console application for transport load matching. Shippers post shipments, providers register vehicles and drivers, an admin checks documents, and the system matches loads to trips, holds and confirms bookings, tracks pickup and delivery, and records ratings.
 
 ## What the application does
 
@@ -10,7 +10,16 @@ CargoMatch is a console application for transport load matching. Shippers post s
 - An admin can verify or reject documents. Expired documents cannot be verified.
 - A shipper can post a shipment with goods, weight, handling type, pickup, drop, and a pickup window.
 - A provider can post a trip only with their own vehicle and driver, and only when every vehicle document and the driver licence are verified and unexpired.
-- Locations come from `config.py`.
+- A vehicle or driver can have only one unfinished trip at a time.
+- Matching uses verified documents, vehicle type, free capacity, unloading, buffer, and travel time. Pickup farther than 30 km from the trip drop is hidden. An outskirts pickup within 30 km is shown with an extra charge. The same 30 km rule applies to return loads.
+- Matches are ranked by estimated cost, earliest pickup, utilisation, and deadline slack, with reasons.
+- Compatible shipments with the same drop can be consolidated on one trip.
+- Expired holds are released before matching, capacity checks, and confirming. A hold lasts 15 minutes. Confirming locks the trip and rechecks documents, capacity, and time.
+- After confirmation, contacts are shared only with the booking parties. The shipper sees 4-digit pickup and delivery OTPs. The driver enters those OTPs. Tracking history is stored.
+- A driver can report a delay. If the new time is still inside the window, the shipper is notified. If not, the shipper is offered the next ranked truck and the provider is offered another waiting load.
+- Providers are alerted when a document or licence expires within 30 days.
+- After delivery, the shipper and provider can each rate the other once. Provider performance shows average rating and completed trips.
+- Locations and matching limits come from `config.py`.
 
 ## Setup
 
@@ -81,7 +90,14 @@ After `seed.py`, these accounts are available:
 | Provider | 9222222222 | provider123 |
 | Driver | 9444444444 | driver123 |
 
-The sample provider already has vehicle `MH12AB1234`, driver `9444444444`, verified papers, one shipment from the sample shipper, and one trip from Pune to Mumbai.
+The sample provider already has vehicle `MH12AB1234`, driver `9444444444`, verified papers, and one trip from Pune to Mumbai arriving the next day at 18:00. Sample shipments pick up in Mumbai, Mumbai Outskirts, and Mumbai Far and drop in Pune. Mumbai and Mumbai Outskirts can match the trip. Mumbai Far is beyond the 30 km detour limit.
+
+A typical flow after seeding:
+
+1. Log in as the shipper, list shipments, and choose Find matches for a posted Mumbai or Mumbai Outskirts shipment. If that shipment is already delivered, post a new one with pickup Mumbai, drop Pune, and a window after 19:15 the next day.
+2. Hold the matching trip, then confirm within 15 minutes.
+3. Show OTPs as the shipper, then log in as the driver and enter the pickup OTP, then the delivery OTP.
+4. After delivery, the shipper and provider can rate the booking.
 
 ## Tests
 

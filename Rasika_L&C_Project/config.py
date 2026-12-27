@@ -10,10 +10,32 @@ ENV_FILE = PROJECT_DIR / ".env"
 LOCATIONS = (
     Location("Pune", 18.5204, 73.8567),
     Location("Mumbai", 19.0760, 72.8777),
+    Location("Mumbai Outskirts", 19.2180, 72.9780),
+    Location("Mumbai Far", 19.4000, 73.1000),
     Location("Nashik", 19.9975, 73.7898),
     Location("Nagpur", 21.1458, 79.0882),
     Location("Kolhapur", 16.7050, 74.2433),
 )
+
+BUFFER_MINUTES = 15
+DETOUR_LIMIT_KM = 30
+ROAD_FACTOR = 1.3
+HOLD_MINUTES = 15
+EXPIRY_ALERT_DAYS = 30
+EARTH_RADIUS_KM = 6371
+PEAK_SPEED_KMH = 25
+NORMAL_SPEED_KMH = 40
+PEAK_HOURS = (8, 9, 10, 11, 17, 18, 19, 20, 21)
+BASE_FARE = 500
+RATE_PER_KM = 25
+RATE_PER_KG = 0.5
+OUTSKIRTS_RATE_PER_KM = 15
+ALLOWED_VEHICLE_TYPES = {
+    "general": ("open", "closed", "refrigerated", "trailer"),
+    "fragile": ("closed", "refrigerated"),
+    "perishable": ("refrigerated",),
+    "hazardous": ("closed", "trailer"),
+}
 
 _REQUIRED_SETTINGS = (
     "DB_HOST",

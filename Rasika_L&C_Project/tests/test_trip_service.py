@@ -95,6 +95,64 @@ class TripServiceTest(unittest.TestCase):
         with self.assertRaises(ForbiddenError):
             self.service.post_trip(self.other_id, _trip_details())
 
+    def test_rejects_second_unfinished_trip_for_the_same_vehicle(self) -> None:
+        self._verify_all_papers()
+        self.fleet.add_driver(
+            self.provider_id,
+            NewDriver("Meena", "9555555555", "secret1"),
+        )
+        self.fleet.save_licence(
+            self.provider_id,
+            LicenceDetails("9555555555", "MH1420110019999", "HMV", FUTURE),
+        )
+        licence = self.documents.find_licence_by_driver(
+            self.fleet_repo.find_driver_by_phone("9555555555").user_id
+        )
+        self.verification.verify_licence(licence.id)
+        self.service.post_trip(self.provider_id, _trip_details())
+
+        with self.assertRaises(EligibilityError):
+            self.service.post_trip(
+                self.provider_id,
+                _trip_details(driver_phone="9555555555"),
+            )
+
+    def test_rejects_second_unfinished_trip_for_the_same_driver(self) -> None:
+        self._verify_all_papers()
+        self.fleet.add_vehicle(
+            self.provider_id,
+            NewVehicle("MH12CD5678", "closed", "5000"),
+        )
+        for document_type in VEHICLE_DOCUMENT_TYPES:
+            self.fleet.save_vehicle_document(
+                self.provider_id,
+                VehicleDocumentDetails(
+                    "MH12CD5678",
+                    document_type,
+                    f"{document_type}-2",
+                    FUTURE,
+                ),
+            )
+        vehicle = self.fleet_repo.find_vehicle_by_registration("MH12CD5678")
+        for document in self.documents.list_vehicle_documents(vehicle.id):
+            self.verification.verify_vehicle_document(document.id)
+        self.service.post_trip(self.provider_id, _trip_details())
+
+        with self.assertRaises(EligibilityError):
+            self.service.post_trip(
+                self.provider_id,
+                _trip_details(registration_number="MH12CD5678"),
+            )
+
+    def test_allows_a_new_trip_after_the_previous_trip_is_completed(self) -> None:
+        self._verify_all_papers()
+        first = self.service.post_trip(self.provider_id, _trip_details())
+        self.trips.update_status(first.id, "completed")
+
+        second = self.service.post_trip(self.provider_id, _trip_details())
+
+        self.assertNotEqual(first.id, second.id)
+
     def _store_all_papers(self, licence_expiry: str = FUTURE) -> None:
         for document_type in VEHICLE_DOCUMENT_TYPES:
             self.fleet.save_vehicle_document(

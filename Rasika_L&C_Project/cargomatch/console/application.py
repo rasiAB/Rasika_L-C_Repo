@@ -1,4 +1,5 @@
 import logging
+from datetime import date, datetime
 
 from cargomatch.console.menus import (
     run_admin_menu,
@@ -17,15 +18,27 @@ from cargomatch.models.user import (
     NewShipper,
     Session,
 )
+from cargomatch.repositories.booking_repository import BookingRepository
 from cargomatch.repositories.connection import apply_schema, connect
 from cargomatch.repositories.document_repository import DocumentRepository
+from cargomatch.repositories.event_repository import EventRepository
 from cargomatch.repositories.fleet_repository import FleetRepository
+from cargomatch.repositories.notification_repository import NotificationRepository
+from cargomatch.repositories.rating_repository import RatingRepository
 from cargomatch.repositories.shipment_repository import ShipmentRepository
 from cargomatch.repositories.trip_repository import TripRepository
 from cargomatch.repositories.user_repository import UserRepository
 from cargomatch.services.auth_service import AuthService
+from cargomatch.services.booking_service import BookingService
+from cargomatch.services.consolidation_service import ConsolidationService
+from cargomatch.services.delay_service import DelayService
+from cargomatch.services.expiry_alert_service import ExpiryAlertService
 from cargomatch.services.fleet_service import FleetService
+from cargomatch.services.hold_service import HoldService
+from cargomatch.services.matching_service import MatchingService
+from cargomatch.services.rating_service import RatingService
 from cargomatch.services.shipment_service import ShipmentService
+from cargomatch.services.tracking_service import TrackingService
 from cargomatch.services.trip_service import TripService
 from cargomatch.services.validation import require_password, require_phone, require_text
 from cargomatch.services.verification_service import VerificationService
@@ -49,12 +62,30 @@ class App:
         shipments: ShipmentService,
         trips: TripService,
         verification: VerificationService,
+        matching: MatchingService,
+        consolidation: ConsolidationService,
+        booking: BookingService,
+        tracking: TrackingService,
+        delays: DelayService,
+        expiry: ExpiryAlertService,
+        ratings: RatingService,
+        bookings: BookingRepository,
+        shipment_repo: ShipmentRepository,
     ) -> None:
         self.auth = auth
         self.fleet = fleet
         self.shipments = shipments
         self.trips = trips
         self.verification = verification
+        self.matching = matching
+        self.consolidation = consolidation
+        self.booking = booking
+        self.tracking = tracking
+        self.delays = delays
+        self.expiry = expiry
+        self.ratings = ratings
+        self.bookings = bookings
+        self.shipment_repo = shipment_repo
 
 
 def run() -> None:
@@ -79,14 +110,62 @@ def _start():
     users = UserRepository(connection)
     fleet_repo = FleetRepository(connection)
     documents = DocumentRepository(connection)
+    shipment_repo = ShipmentRepository(connection)
+    trip_repo = TripRepository(connection)
+    booking_repo = BookingRepository(connection)
+    events = EventRepository(connection)
+    notifications = NotificationRepository(connection)
+    ratings_repo = RatingRepository(connection)
     auth = AuthService(users)
     auth.seed_admin(admin)
+    holds = HoldService(booking_repo, shipment_repo, _now)
+    matching = MatchingService(
+        trip_repo,
+        shipment_repo,
+        fleet_repo,
+        documents,
+        booking_repo,
+        holds,
+    )
     app = App(
         auth,
         FleetService(users, fleet_repo, documents),
-        ShipmentService(ShipmentRepository(connection)),
-        TripService(fleet_repo, documents, TripRepository(connection)),
+        ShipmentService(shipment_repo),
+        TripService(fleet_repo, documents, trip_repo),
         VerificationService(documents),
+        matching,
+        ConsolidationService(
+            trip_repo,
+            shipment_repo,
+            fleet_repo,
+            booking_repo,
+            holds,
+            matching,
+        ),
+        BookingService(
+            users,
+            fleet_repo,
+            trip_repo,
+            shipment_repo,
+            booking_repo,
+            matching,
+            holds,
+            _now,
+            events,
+        ),
+        TrackingService(trip_repo, shipment_repo, booking_repo, events),
+        DelayService(
+            trip_repo,
+            shipment_repo,
+            booking_repo,
+            fleet_repo,
+            matching,
+            notifications,
+        ),
+        ExpiryAlertService(documents, fleet_repo, notifications, date.today),
+        RatingService(booking_repo, shipment_repo, trip_repo, ratings_repo),
+        booking_repo,
+        shipment_repo,
     )
     return app, connection
 
@@ -164,13 +243,19 @@ def _login(auth: AuthService) -> Session:
 
 def _open_role_menu(app: App, session: Session) -> None:
     if session.role == SHIPPER:
-        run_shipper_menu(session, app.shipments)
+        run_shipper_menu(session, app)
         return
     if session.role == PROVIDER:
-        run_provider_menu(session, app.fleet, app.trips)
+        app.expiry.send_alerts()
+        run_provider_menu(session, app)
         return
     if session.role == DRIVER:
-        run_driver_menu(session, app.fleet)
+        run_driver_menu(session, app)
         return
     if session.role == ADMIN:
-        run_admin_menu(app.verification)
+        app.expiry.send_alerts()
+        run_admin_menu(app)
+
+
+def _now() -> datetime:
+    return datetime.now().astimezone()

@@ -124,6 +124,20 @@ class DocumentRepository:
         )
         return self.find_vehicle_document_by_id(document_id)
 
+    def list_vehicle_documents_all(self) -> list[VehicleDocument]:
+        rows = self._fetch_all(
+            "SELECT * FROM vehicle_documents ORDER BY id",
+            (),
+        )
+        return [_vehicle_document_from_row(row) for row in rows]
+
+    def list_licences(self) -> list[DriverLicence]:
+        rows = self._fetch_all(
+            "SELECT * FROM driver_documents ORDER BY id",
+            (),
+        )
+        return [_licence_from_row(row) for row in rows]
+
     def update_licence_status(self, licence_id: int, status: str) -> DriverLicence:
         self._execute(
             "UPDATE driver_documents SET status = %s WHERE id = %s",

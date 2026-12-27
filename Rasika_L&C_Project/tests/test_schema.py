@@ -15,6 +15,10 @@ REQUIRED_TABLES = (
     "vehicle_documents",
     "shipments",
     "trips",
+    "bookings",
+    "trip_events",
+    "notifications",
+    "ratings",
 )
 
 
@@ -31,6 +35,12 @@ class SchemaFileTest(unittest.TestCase):
         self.assertIn("phone TEXT NOT NULL UNIQUE", sql)
         self.assertIn("registration_number TEXT NOT NULL UNIQUE", sql)
         self.assertIn("licence_number TEXT NOT NULL UNIQUE", sql)
+
+    def test_schema_keeps_one_active_booking_per_shipment(self) -> None:
+        sql = (PROJECT_DIR / "schema.sql").read_text(encoding="utf-8")
+
+        self.assertIn("bookings_one_active_per_shipment", sql)
+        self.assertIn("WHERE status IN ('held', 'confirmed')", sql)
 
 
 class SchemaConnectionTest(unittest.TestCase):
