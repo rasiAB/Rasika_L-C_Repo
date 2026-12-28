@@ -15,6 +15,7 @@ from cargomatch.services.auth_service import AuthService
 from cargomatch.services.fleet_service import FleetService
 from cargomatch.services.trip_service import TripService
 from cargomatch.services.verification_service import VerificationService
+from tests.drivers import add_linked_driver, save_driver_licence
 from tests.fakes import (
     FakeDocumentRepository,
     FakeFleetRepository,
@@ -61,7 +62,8 @@ class TripServiceTest(unittest.TestCase):
             self.provider_id,
             NewVehicle("MH12AB1234", "closed", "5000"),
         )
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
@@ -97,13 +99,15 @@ class TripServiceTest(unittest.TestCase):
 
     def test_rejects_second_unfinished_trip_for_the_same_vehicle(self) -> None:
         self._verify_all_papers()
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider_id,
             NewDriver("Meena", "9555555555", "secret1"),
         )
-        self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9555555555", "MH1420110019999", "HMV", FUTURE),
+        save_driver_licence(
+            self.fleet,
+            "9555555555",
+            LicenceDetails("MH1420110019999", "HMV", FUTURE),
         )
         licence = self.documents.find_licence_by_driver(
             self.fleet_repo.find_driver_by_phone("9555555555").user_id
@@ -164,9 +168,10 @@ class TripServiceTest(unittest.TestCase):
                     FUTURE,
                 ),
             )
-        self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", licence_expiry),
+        save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", licence_expiry),
         )
 
     def _verify_all_papers(self) -> None:

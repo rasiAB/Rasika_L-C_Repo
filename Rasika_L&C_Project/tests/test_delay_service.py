@@ -20,6 +20,7 @@ from cargomatch.services.matching_service import MatchingService
 from cargomatch.services.shipment_service import ShipmentService
 from cargomatch.services.trip_service import TripService
 from cargomatch.services.verification_service import VerificationService
+from tests.drivers import accept_delivery, add_linked_driver, save_driver_licence
 from tests.fakes import (
     FakeBookingRepository,
     FakeDocumentRepository,
@@ -97,6 +98,7 @@ class DelayServiceTest(unittest.TestCase):
         shipment = self._post_shipment(pickup_window_end="2026-12-28 16:00")
         held = self.booking.hold(self.shipper_id, shipment.id, trip.id)
         self.booking.confirm(self.shipper_id, held.id)
+        accept_delivery(self.bookings, held.id)
 
         self.delays.report_delay(self.driver_id, trip.id, 20)
 
@@ -115,6 +117,7 @@ class DelayServiceTest(unittest.TestCase):
         )
         held = self.booking.hold(self.shipper_id, missed.id, trip.id)
         self.booking.confirm(self.shipper_id, held.id)
+        accept_delivery(self.bookings, held.id)
 
         self.delays.report_delay(self.driver_id, trip.id, 90)
 
@@ -131,7 +134,8 @@ class DelayServiceTest(unittest.TestCase):
             self.provider_id,
             NewVehicle(registration, "closed", "5000"),
         )
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider_id,
             NewDriver(phone, phone, "secret1"),
         )
@@ -145,9 +149,10 @@ class DelayServiceTest(unittest.TestCase):
                     FUTURE,
                 ),
             )
-        self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails(phone, licence_number, "HMV", FUTURE),
+        save_driver_licence(
+            self.fleet,
+            phone,
+            LicenceDetails(licence_number, "HMV", FUTURE),
         )
         vehicle = self.fleet_repo.find_vehicle_by_registration(registration)
         for document in self.documents.list_vehicle_documents(vehicle.id):

@@ -1,7 +1,10 @@
 import logging
 
-from cargomatch.errors import ForbiddenError, ValidationError
+from cargomatch.errors import EligibilityError, ForbiddenError, ValidationError
+from cargomatch.formatting import moment_label
+from cargomatch.models.booking import Booking, Match
 from cargomatch.models.notification import Notification
+from cargomatch.models.pricing import EXACT
 from cargomatch.models.trip import Trip
 from cargomatch.repositories.booking_repository import BookingRepository
 from cargomatch.repositories.fleet_repository import FleetRepository
@@ -9,6 +12,7 @@ from cargomatch.repositories.notification_repository import NotificationReposito
 from cargomatch.repositories.shipment_repository import ShipmentRepository
 from cargomatch.repositories.trip_repository import TripRepository
 from cargomatch.services.matching_service import MatchingService
+from cargomatch.services.pickup import booking_summary
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +40,7 @@ class DelayService:
         trip = self._trips.find_by_id(trip_id)
         if trip.driver_id != driver_id:
             raise ForbiddenError("Only the assigned driver can report a delay")
+        self._ensure_has_accepted_job(trip.id)
         trip = self._trips.add_delay(trip_id, delay_minutes)
         for booking in self._bookings.list_active_for_trip(trip.id):
             self._handle_booking(trip, booking)
@@ -45,23 +50,41 @@ class DelayService:
     def notifications_for(self, user_id: int) -> list[Notification]:
         return self._notifications.list_for_user(user_id)
 
-    def _handle_booking(self, trip: Trip, booking) -> None:
+    def unread_count(self, user_id: int) -> int:
+        return sum(1 for note in self.notifications_for(user_id) if not note.is_read)
+
+    def mark_all_read(self, user_id: int) -> None:
+        for note in self.notifications_for(user_id):
+            if not note.is_read:
+                self._notifications.mark_read(note.id)
+
+    def _ensure_has_accepted_job(self, trip_id: int) -> None:
+        active = self._bookings.list_active_for_trip(trip_id)
+        if not any(booking.status == "confirmed" and booking.accepted for booking in active):
+            raise EligibilityError("Accept a delivery on this trip before reporting a delay")
+
+    def _handle_booking(self, trip: Trip, booking: Booking) -> None:
         shipment = self._shipments.find_by_id(booking.shipment_id)
-        match = self._matching.trip_matches_shipment(trip.id, shipment.id)
+        exact = booking.pickup_option == EXACT
+        match = self._matching.trip_matches_shipment(trip.id, shipment.id, buffered=not exact)
+        if match is not None and exact:
+            self._notify(shipment.shipper_id, self._exact_delay(trip, booking, match))
+            return
         if match is not None:
             self._bookings.update_earliest_pickup(booking.id, match.earliest_pickup)
             self._notify(
                 shipment.shipper_id,
                 (
                     f"Trip {trip.id} is delayed. New earliest pickup is "
-                    f"{match.earliest_pickup.strftime('%Y-%m-%d %H:%M')}."
+                    f"{moment_label(match.earliest_pickup)}. "
+                    f"Standard price stays {booking.estimated_cost}."
                 ),
             )
             return
         backup = self._backup_registration(trip.id, shipment.id)
         message = (
             f"Trip {trip.id} can no longer make the pickup window for "
-            f"shipment {shipment.id}."
+            f"shipment {shipment.id} ({booking_summary(booking)})."
         )
         if backup:
             message += f" Next ranked truck: {backup}."
@@ -75,6 +98,23 @@ class DelayService:
                     f"Another waiting load is shipment {other_load}."
                 ),
             )
+
+    def _exact_delay(self, trip: Trip, booking: Booking, match: Match) -> str:
+        booked = moment_label(booking.earliest_pickup)
+        price = f"Exact time price stays {booking.estimated_cost}."
+        if match.unbuffered_reach_time <= booking.earliest_pickup:
+            return f"Trip {trip.id} is delayed. Exact pickup at {booked} still holds. {price}"
+        if booking.status == "held":
+            return (
+                f"Trip {trip.id} is delayed. Held exact pickup at {booked} "
+                f"is no longer reachable."
+            )
+        later = match.unbuffered_reach_time
+        self._bookings.update_earliest_pickup(booking.id, later)
+        return (
+            f"Trip {trip.id} is delayed. Exact pickup at {booked} has no delay buffer "
+            f"and moves to {moment_label(later)}. {price}"
+        )
 
     def _backup_registration(self, trip_id: int, shipment_id: int) -> str:
         for trip in self._trips.list_open():

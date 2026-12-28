@@ -44,7 +44,7 @@ class ExpiryAlertService:
             driver = self._fleet.find_driver_by_id(licence.driver_id)
             sent.append(
                 self._notify(
-                    driver.provider_id,
+                    driver.provider_id or driver.user_id,
                     (
                         f"Licence for driver {driver.phone} "
                         f"expires on {licence.expiry_date.isoformat()}."

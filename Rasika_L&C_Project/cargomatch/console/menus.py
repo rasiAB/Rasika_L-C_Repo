@@ -1,19 +1,21 @@
 from collections.abc import Callable
 
-from cargomatch.console.prompts import ask_parsed, ask_password, choose, choose_form
+from cargomatch.console.prompts import ask_parsed, choose, choose_form
 from cargomatch.errors import CargoMatchError, FormCancelled, ValidationError
+from cargomatch.formatting import moment_label, pickup_option_label, route_label
 from cargomatch.models.fleet import (
     LICENCE_TYPES,
     VEHICLE_DOCUMENT_TYPES,
     VEHICLE_TYPES,
     LicenceDetails,
-    NewDriver,
     NewVehicle,
     VehicleDocumentDetails,
 )
+from cargomatch.models.pricing import EXACT, STANDARD, PickupRequest, PriceBreakdown
 from cargomatch.models.shipment import HANDLING_TYPES, NewShipment
 from cargomatch.models.trip import NewTrip
 from cargomatch.models.user import Session
+from cargomatch.services.pickup import NO_BUFFER_WARNING, booking_summary
 from cargomatch.services.validation import (
     require_date,
     require_datetime,
@@ -49,9 +51,9 @@ def run_shipper_menu(session: Session, app) -> None:
 def run_provider_menu(session: Session, app) -> None:
     options = (
         "Add vehicle",
-        "Add driver",
+        "Invite driver",
         "Store vehicle document",
-        "Store driver licence",
+        "Pending driver invites",
         "List vehicles",
         "List drivers",
         "Post trip",
@@ -74,6 +76,9 @@ def run_provider_menu(session: Session, app) -> None:
 def run_driver_menu(session: Session, app) -> None:
     options = (
         "Show my licence",
+        "Save my licence",
+        "Answer join request",
+        "Answer delivery request",
         "List my bookings",
         "Enter pickup OTP",
         "Enter delivery OTP",
@@ -142,17 +147,24 @@ def _shipper_action(session: Session, app, choice: str) -> None:
         return
     if choice == "Find matches":
         shipment_id = _ask_id("Shipment id")
-        _print_matches(app.matching.matches_for_shipment(shipment_id))
+        preferred = _ask_preferred_pickup()
+        offers = app.matching.offers_for_shipment(shipment_id, preferred)
+        _print_offers(offers)
         return
     if choice == "Hold a match":
         shipment_id = _ask_id("Shipment id")
         trip_id = _ask_id("Trip id")
-        booking = app.booking.hold(session.user_id, shipment_id, trip_id)
-        print(f"Booking {booking.id} held until {booking.hold_expires_at}")
+        preferred = _ask_preferred_pickup()
+        pickup = PickupRequest(EXACT if preferred else STANDARD, preferred)
+        booking = app.booking.hold(session.user_id, shipment_id, trip_id, pickup)
+        print(f"Booking {booking.id} held until {moment_label(booking.hold_expires_at)}")
+        print(booking_summary(booking))
+        if booking.pickup_option == EXACT:
+            print(NO_BUFFER_WARNING)
         return
     if choice == "Confirm booking":
         booking = app.booking.confirm(session.user_id, _ask_id("Booking id"))
-        print(f"Booking {booking.id} confirmed")
+        print(f"Booking {booking.id} confirmed. {booking_summary(booking)}")
         return
     if choice == "Show contacts":
         _print_contacts(app.booking.shared_contacts(session.user_id, _ask_id("Booking id")))
@@ -194,16 +206,10 @@ def _provider_action(session: Session, app, choice: str) -> None:
         )
         print(f"Vehicle {vehicle.registration_number} added")
         return
-    if choice == "Add driver":
-        driver = fleet.add_driver(
-            provider_id,
-            NewDriver(
-                str(ask_parsed("Driver name", lambda value: require_text(value, "Name"))),
-                str(ask_parsed("Driver phone", require_phone)),
-                ask_password("Driver password"),
-            ),
-        )
-        print(f"Driver {driver.phone} added")
+    if choice == "Invite driver":
+        phone = str(ask_parsed("Driver phone", require_phone))
+        app.joins.invite(provider_id, phone)
+        print(f"Join request sent to {phone}")
         return
     if choice == "Store vehicle document":
         document = fleet.save_vehicle_document(
@@ -217,17 +223,12 @@ def _provider_action(session: Session, app, choice: str) -> None:
         )
         print(f"{document.document_type} document saved as {document.status}")
         return
-    if choice == "Store driver licence":
-        licence = fleet.save_licence(
-            provider_id,
-            LicenceDetails(
-                str(ask_parsed("Driver phone", require_phone)),
-                str(ask_parsed("Licence number", lambda value: require_text(value, "Licence number"))),
-                choose_form("Licence type", LICENCE_TYPES),
-                str(ask_parsed("Expiry date (YYYY-MM-DD)", _parse_date("Expiry date"))),
-            ),
-        )
-        print(f"Licence saved as {licence.status}")
+    if choice == "Pending driver invites":
+        invites = app.joins.sent(provider_id)
+        if not invites:
+            print("No pending invites")
+        for invite in invites:
+            print(f"{invite.driver_name} ({invite.driver_phone})")
         return
     if choice == "List vehicles":
         _print_vehicles(fleet.list_vehicles(provider_id))
@@ -291,8 +292,25 @@ def _driver_action(session: Session, app, choice: str) -> None:
             f"expires {licence.expiry_date} and is {licence.status}"
         )
         return
+    if choice == "Save my licence":
+        licence = app.fleet.save_licence(
+            session.user_id,
+            LicenceDetails(
+                str(ask_parsed("Licence number", lambda value: require_text(value, "Licence number"))),
+                choose_form("Licence type", LICENCE_TYPES),
+                str(ask_parsed("Expiry date (YYYY-MM-DD)", _parse_date("Expiry date"))),
+            ),
+        )
+        print(f"Licence saved as {licence.status}")
+        return
+    if choice == "Answer join request":
+        _answer_join_request(session.user_id, app.joins)
+        return
+    if choice == "Answer delivery request":
+        _answer_delivery_request(session, app)
+        return
     if choice == "List my bookings":
-        _print_bookings(app.bookings.list_for_driver(session.user_id))
+        _print_bookings([item.booking for item in app.booking.bookings_for(session)])
         return
     if choice == "Enter pickup OTP":
         app.tracking.confirm_pickup(
@@ -325,6 +343,43 @@ def _driver_action(session: Session, app, choice: str) -> None:
         _print_history(app.tracking.history(session.user_id, _ask_id("Booking id")))
         return
     _print_notifications(app.delays.notifications_for(session.user_id))
+
+
+def _answer_join_request(driver_id: int, joins) -> None:
+    requests = joins.received(driver_id)
+    if not requests:
+        print("No join requests")
+        return
+    for item in requests:
+        print(f"{item.invite.id}: {item.business_name} ({item.provider_name})")
+    request_id = _ask_id("Request id")
+    if choose_form("Join this provider?", ("Accept", "Decline")) == "Accept":
+        joins.accept(driver_id, request_id)
+        print("You joined the provider")
+        return
+    joins.decline(driver_id, request_id)
+    print("Join request declined")
+
+
+def _answer_delivery_request(session: Session, app) -> None:
+    waiting = [item for item in app.booking.bookings_for(session) if item.booking.awaiting_driver]
+    if not waiting:
+        print("No delivery requests")
+        return
+    for item in waiting:
+        shipment = item.shipment
+        print(
+            f"Booking {item.booking.id}: {shipment.goods}, {shipment.weight_kg} kg, "
+            f"{route_label(shipment.pickup_location, shipment.drop_location)}, "
+            f"{booking_summary(item.booking)}"
+        )
+    booking_id = _ask_id("Booking id")
+    if choose_form("Take this delivery?", ("Accept", "Reject")) == "Accept":
+        app.deliveries.accept(session.user_id, booking_id)
+        print("Delivery accepted")
+        return
+    app.deliveries.reject(session.user_id, booking_id)
+    print("Delivery rejected")
 
 
 def _admin_action(app, choice: str) -> None:
@@ -379,7 +434,7 @@ def _print_shipments(shipments) -> None:
     for shipment in shipments:
         print(
             f"{shipment.id}: {shipment.goods}, {shipment.weight_kg} kg, "
-            f"{shipment.pickup_location} to {shipment.drop_location}, "
+            f"{route_label(shipment.pickup_location, shipment.drop_location)}, "
             f"{shipment.status}"
         )
 
@@ -389,14 +444,42 @@ def _print_matches(matches) -> None:
         print("No matches")
         return
     for match in matches:
-        print(
-            f"Trip {match.trip_id} shipment {match.shipment_id} "
-            f"{match.registration_number} cost {match.estimated_cost} "
-            f"pickup {match.earliest_pickup.strftime('%Y-%m-%d %H:%M')} "
-            f"utilisation {match.utilisation}"
-        )
-        for reason in match.reasons:
-            print(f"  - {reason}")
+        _print_match(match)
+
+
+def _print_offers(offers) -> None:
+    if not offers:
+        print("No matches")
+        return
+    for match, choices in offers:
+        _print_match(match)
+        if choices.exact is not None:
+            exact = choices.exact
+            print(f"  Exact time {moment_label(exact.pickup_time)} cost {exact.price.total}")
+            _print_price(exact.price)
+        if choices.exact_note:
+            print(f"  {choices.exact_note}")
+
+
+def _print_match(match) -> None:
+    print(
+        f"Trip {match.trip_id} shipment {match.shipment_id} "
+        f"{match.registration_number} ({match.vehicle_type}) driver {match.driver_name} "
+        f"cost {match.estimated_cost} "
+        f"pickup {moment_label(match.earliest_pickup)} "
+        f"utilisation {match.utilisation}"
+    )
+    _print_price(match.price)
+    for reason in match.reasons:
+        print(f"  - {reason}")
+
+
+def _print_price(price: PriceBreakdown) -> None:
+    print(
+        f"  Price: base {price.base}, distance {price.distance}, weight {price.weight}, "
+        f"vehicle type {price.vehicle_type}, outskirts {price.outskirts}, "
+        f"exact-time surcharge {price.exact_time_surcharge}, total {price.total}"
+    )
 
 
 def _print_contacts(contacts) -> None:
@@ -405,8 +488,9 @@ def _print_contacts(contacts) -> None:
     print(f"Vehicle {contacts.registration_number}")
     print(
         f"{contacts.goods} {contacts.weight_kg} kg "
-        f"{contacts.pickup_location} to {contacts.drop_location} "
-        f"pickup {contacts.earliest_pickup.strftime('%Y-%m-%d %H:%M')}"
+        f"{route_label(contacts.pickup_location, contacts.drop_location)} "
+        f"{pickup_option_label(contacts.pickup_option)} pickup "
+        f"{moment_label(contacts.earliest_pickup)}"
     )
 
 
@@ -431,7 +515,10 @@ def _print_bookings(bookings) -> None:
         print("No bookings")
         return
     for booking in bookings:
-        print(f"Booking {booking.id} shipment {booking.shipment_id} {booking.status}")
+        print(
+            f"Booking {booking.id} shipment {booking.shipment_id} {booking.status}, "
+            f"{booking_summary(booking)}"
+        )
 
 
 def _print_vehicles(vehicles) -> None:
@@ -460,13 +547,23 @@ def _print_trips(trips) -> None:
     for trip in trips:
         print(
             f"{trip.id}: vehicle {trip.vehicle_id}, driver {trip.driver_id}, "
-            f"{trip.origin} to {trip.drop_point}, {trip.status}, "
+            f"{route_label(trip.origin, trip.drop_point)}, {trip.status}, "
             f"delay {trip.delay_minutes}"
         )
 
 
 def _location_names() -> tuple[str, ...]:
     return tuple(location.name for location in LOCATIONS)
+
+
+def _ask_preferred_pickup() -> str:
+    parse = _parse_datetime("Preferred pickup time")
+    return str(
+        ask_parsed(
+            "Exact pickup time (YYYY-MM-DD HH:MM, Enter for Standard)",
+            lambda value: parse(value) if value else "",
+        )
+    )
 
 
 def _ask_id(label: str) -> int:

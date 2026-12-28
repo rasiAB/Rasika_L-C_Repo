@@ -10,6 +10,7 @@ REQUIRED_TABLES = (
     "shippers",
     "providers",
     "drivers",
+    "driver_join_requests",
     "driver_documents",
     "vehicles",
     "vehicle_documents",

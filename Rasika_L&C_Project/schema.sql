@@ -124,6 +124,33 @@ CREATE TABLE IF NOT EXISTS bookings (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE bookings
+    ADD COLUMN IF NOT EXISTS pickup_option TEXT NOT NULL DEFAULT 'standard'
+        CHECK (pickup_option IN ('standard', 'exact'));
+
+ALTER TABLE bookings
+    ADD COLUMN IF NOT EXISTS driver_response TEXT NOT NULL DEFAULT 'accepted'
+        CHECK (driver_response IN ('pending', 'accepted', 'rejected', 'expired'));
+
+ALTER TABLE bookings
+    ADD COLUMN IF NOT EXISTS response_due_at TIMESTAMPTZ;
+
+ALTER TABLE drivers
+    ALTER COLUMN provider_id DROP NOT NULL;
+
+CREATE TABLE IF NOT EXISTS driver_join_requests (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    provider_id INTEGER NOT NULL REFERENCES providers (user_id),
+    driver_id INTEGER NOT NULL REFERENCES drivers (user_id),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'accepted', 'declined')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS driver_join_requests_one_pending
+    ON driver_join_requests (provider_id, driver_id)
+    WHERE status = 'pending';
+
 CREATE UNIQUE INDEX IF NOT EXISTS bookings_one_active_per_shipment
     ON bookings (shipment_id)
     WHERE status IN ('held', 'confirmed');

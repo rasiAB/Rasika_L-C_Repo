@@ -41,7 +41,7 @@ class Vehicle:
 @dataclass
 class Driver:
     user_id: int
-    provider_id: int
+    provider_id: int | None
     name: str
     phone: str
 
@@ -90,7 +90,6 @@ class VehicleDocumentDetails:
 
 @dataclass(frozen=True)
 class LicenceDetails:
-    driver_phone: str
     licence_number: str
     licence_type: str
     expiry_date: str

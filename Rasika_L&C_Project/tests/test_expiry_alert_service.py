@@ -6,6 +6,7 @@ from cargomatch.models.user import NewProvider
 from cargomatch.services.auth_service import AuthService
 from cargomatch.services.expiry_alert_service import ExpiryAlertService
 from cargomatch.services.fleet_service import FleetService
+from tests.drivers import add_linked_driver, save_driver_licence
 from tests.fakes import (
     FakeDocumentRepository,
     FakeFleetRepository,
@@ -38,7 +39,8 @@ class ExpiryAlertServiceTest(unittest.TestCase):
             self.provider_id,
             NewVehicle("MH12AB1234", "closed", "5000"),
         )
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
@@ -62,9 +64,10 @@ class ExpiryAlertServiceTest(unittest.TestCase):
             self.provider_id,
             VehicleDocumentDetails("MH12AB1234", "insurance", "INS-1", later),
         )
-        self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", later),
+        save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", later),
         )
 
         sent = self.alerts.send_alerts()
@@ -73,9 +76,10 @@ class ExpiryAlertServiceTest(unittest.TestCase):
 
     def test_alerts_when_a_licence_has_already_expired(self) -> None:
         past = (TODAY - timedelta(days=1)).isoformat()
-        self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", past),
+        save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", past),
         )
 
         sent = self.alerts.send_alerts()

@@ -15,12 +15,16 @@ LOCATIONS = (
     Location("Nashik", 19.9975, 73.7898),
     Location("Nagpur", 21.1458, 79.0882),
     Location("Kolhapur", 16.7050, 74.2433),
+    Location("Chennai", 13.0827, 80.2707),
+    Location("Chennai Outskirts", 12.9800, 80.1500),
+    Location("Bengaluru", 12.9716, 77.5946),
 )
 
 BUFFER_MINUTES = 15
 DETOUR_LIMIT_KM = 30
 ROAD_FACTOR = 1.3
 HOLD_MINUTES = 15
+DRIVER_RESPONSE_MINUTES = 30
 EXPIRY_ALERT_DAYS = 30
 EARTH_RADIUS_KM = 6371
 PEAK_SPEED_KMH = 25
@@ -30,6 +34,13 @@ BASE_FARE = 500
 RATE_PER_KM = 25
 RATE_PER_KG = 0.5
 OUTSKIRTS_RATE_PER_KM = 15
+VEHICLE_TYPE_RATE_PER_KM = {
+    "open": 1,
+    "closed": 3,
+    "refrigerated": 8,
+    "trailer": 6,
+}
+EXACT_TIME_SURCHARGE_PERCENT = 5
 ALLOWED_VEHICLE_TYPES = {
     "general": ("open", "closed", "refrigerated", "trailer"),
     "fragile": ("closed", "refrigerated"),

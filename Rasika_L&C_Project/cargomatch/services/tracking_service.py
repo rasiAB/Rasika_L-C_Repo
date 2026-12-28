@@ -7,6 +7,7 @@ from cargomatch.repositories.booking_repository import BookingRepository
 from cargomatch.repositories.event_repository import EventRepository
 from cargomatch.repositories.shipment_repository import ShipmentRepository
 from cargomatch.repositories.trip_repository import TripRepository
+from cargomatch.services.delivery_service import ensure_accepted
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ class TrackingService:
         shipment = self._shipments.find_by_id(booking.shipment_id)
         if shipment.shipper_id != shipper_id:
             raise ForbiddenError("Only the shipper can view these OTPs")
+        ensure_accepted(booking)
         return booking.pickup_otp, booking.delivery_otp
 
     def confirm_pickup(self, driver_id: int, booking_id: int, otp: str) -> Booking:
@@ -36,6 +38,7 @@ class TrackingService:
         shipment = self._shipments.find_by_id(booking.shipment_id)
         if booking.status != "confirmed" or shipment.status != "booked":
             raise EligibilityError("Pickup OTP can be entered only for a booked shipment")
+        ensure_accepted(booking)
         if otp != booking.pickup_otp:
             raise EligibilityError("Pickup OTP is incorrect")
         self._shipments.update_status(shipment.id, "picked_up")
@@ -49,7 +52,7 @@ class TrackingService:
     def confirm_delivery(self, driver_id: int, booking_id: int, otp: str) -> Booking:
         booking = self._driver_booking(driver_id, booking_id)
         shipment = self._shipments.find_by_id(booking.shipment_id)
-        if shipment.status != "picked_up":
+        if booking.status != "confirmed" or shipment.status != "picked_up":
             raise EligibilityError("Delivery OTP can be entered only after pickup")
         if otp != booking.delivery_otp:
             raise EligibilityError("Delivery OTP is incorrect")

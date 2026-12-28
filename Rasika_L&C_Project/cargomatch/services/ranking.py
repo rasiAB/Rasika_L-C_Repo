@@ -39,7 +39,6 @@ def _with_rank_reasons(
     reasons = match.reasons + (
         f"rank {position}",
         f"estimated cost {match.estimated_cost}",
-        f"earliest pickup {match.earliest_pickup.strftime('%Y-%m-%d %H:%M')}",
         f"utilisation {match.utilisation}",
         f"deadline slack {int(_deadline_slack_minutes(match, shipments))} minutes",
     )

@@ -2,6 +2,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from cargomatch.models.pricing import STANDARD, PriceBreakdown
+from cargomatch.models.shipment import Shipment
+
+RESPONSE_PENDING = "pending"
+RESPONSE_ACCEPTED = "accepted"
+RESPONSE_REJECTED = "rejected"
+RESPONSE_EXPIRED = "expired"
+
 
 @dataclass
 class Booking:
@@ -15,6 +23,17 @@ class Booking:
     estimated_cost: Decimal
     extra_distance_km: Decimal
     earliest_pickup: datetime
+    pickup_option: str = STANDARD
+    driver_response: str = RESPONSE_ACCEPTED
+    response_due_at: datetime | None = None
+
+    @property
+    def awaiting_driver(self) -> bool:
+        return self.status == "confirmed" and self.driver_response == RESPONSE_PENDING
+
+    @property
+    def accepted(self) -> bool:
+        return self.driver_response == RESPONSE_ACCEPTED
 
 
 @dataclass(frozen=True)
@@ -32,6 +51,19 @@ class Match:
     free_capacity_kg: Decimal
     utilisation: Decimal
     reasons: tuple[str, ...]
+    vehicle_type: str
+    driver_name: str
+    unbuffered_reach_time: datetime
+    price: PriceBreakdown
+
+
+@dataclass(frozen=True)
+class BookingOverview:
+    booking: Booking
+    shipment: Shipment
+    registration_number: str
+    vehicle_type: str
+    driver_name: str
 
 
 @dataclass(frozen=True)
@@ -46,3 +78,4 @@ class SharedContacts:
     pickup_location: str
     drop_location: str
     earliest_pickup: datetime
+    pickup_option: str = STANDARD

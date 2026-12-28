@@ -18,6 +18,7 @@ from cargomatch.services.matching_service import MatchingService
 from cargomatch.services.shipment_service import ShipmentService
 from cargomatch.services.trip_service import TripService
 from cargomatch.services.verification_service import VerificationService
+from tests.drivers import add_linked_driver, save_driver_licence
 from tests.fakes import (
     FakeBookingRepository,
     FakeDocumentRepository,
@@ -116,6 +117,7 @@ class RankingTest(unittest.TestCase):
         self.assertIn("earliest pickup", joined)
         self.assertIn("utilisation", joined)
         self.assertIn("deadline slack", joined)
+        self.assertEqual(joined.count("earliest pickup"), 1)
 
     def _add_ready_pair(
         self,
@@ -129,7 +131,8 @@ class RankingTest(unittest.TestCase):
             self.provider_id,
             NewVehicle(registration, vehicle_type, capacity),
         )
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider_id,
             NewDriver(phone, phone, "secret1"),
         )
@@ -143,9 +146,10 @@ class RankingTest(unittest.TestCase):
                     FUTURE,
                 ),
             )
-        self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails(phone, licence_number, "HMV", FUTURE),
+        save_driver_licence(
+            self.fleet,
+            phone,
+            LicenceDetails(licence_number, "HMV", FUTURE),
         )
         vehicle = self.fleet_repo.find_vehicle_by_registration(registration)
         for document in self.documents.list_vehicle_documents(vehicle.id):

@@ -16,11 +16,14 @@ from cargomatch.models.user import NewProvider, NewShipper
 from cargomatch.repositories.connection import apply_schema, connect
 from cargomatch.repositories.document_repository import DocumentRepository
 from cargomatch.repositories.fleet_repository import FleetRepository
+from cargomatch.repositories.join_request_repository import JoinRequestRepository
+from cargomatch.repositories.notification_repository import NotificationRepository
 from cargomatch.repositories.shipment_repository import ShipmentRepository
 from cargomatch.repositories.trip_repository import TripRepository
 from cargomatch.repositories.user_repository import UserRepository
 from cargomatch.services.auth_service import AuthService
 from cargomatch.services.fleet_service import FleetService
+from cargomatch.services.join_service import JoinService
 from cargomatch.services.shipment_service import ShipmentService
 from cargomatch.services.trip_service import TripService
 from cargomatch.services.verification_service import VerificationService
@@ -62,7 +65,13 @@ def _seed() -> None:
         auth.seed_admin(load_admin_account())
         shipper = _ensure_shipper(auth, users)
         provider = _ensure_provider(auth, users)
-        _ensure_driver(fleet, users, provider.user_id)
+        joins = JoinService(
+            users,
+            fleet_repo,
+            JoinRequestRepository(connection),
+            NotificationRepository(connection),
+        )
+        _ensure_driver(auth, joins, users, provider.user_id)
         _ensure_vehicle(fleet, fleet_repo, provider.user_id)
         _ensure_papers(fleet, documents, verification, fleet_repo, provider.user_id)
         _ensure_trip(trips, provider.user_id)
@@ -88,13 +97,17 @@ def _ensure_provider(auth: AuthService, users: UserRepository):
     )
 
 
-def _ensure_driver(fleet: FleetService, users: UserRepository, provider_id: int) -> None:
+def _ensure_driver(
+    auth: AuthService,
+    joins: JoinService,
+    users: UserRepository,
+    provider_id: int,
+) -> None:
     if users.phone_exists(DRIVER_PHONE):
         return
-    fleet.add_driver(
-        provider_id,
-        NewDriver("Suresh More", DRIVER_PHONE, DRIVER_PASSWORD),
-    )
+    driver = auth.register_driver(NewDriver("Suresh More", DRIVER_PHONE, DRIVER_PASSWORD))
+    invite = joins.invite(provider_id, DRIVER_PHONE)
+    joins.accept(driver.user_id, invite.id)
 
 
 def _ensure_vehicle(fleet: FleetService, fleet_repo: FleetRepository, provider_id: int) -> None:
@@ -125,13 +138,10 @@ def _ensure_papers(
                 expiry,
             ),
         )
-    fleet.save_licence(
-        provider_id,
-        LicenceDetails(DRIVER_PHONE, "MH1420110012345", "HMV", expiry),
-    )
+    driver = fleet_repo.find_driver_by_phone(DRIVER_PHONE)
+    fleet.save_licence(driver.user_id, LicenceDetails("MH1420110012345", "HMV", expiry))
     for document in documents.list_vehicle_documents(vehicle.id):
         verification.verify_vehicle_document(document.id)
-    driver = fleet_repo.find_driver_by_phone(DRIVER_PHONE)
     licence = documents.find_licence_by_driver(driver.user_id)
     verification.verify_licence(licence.id)
 

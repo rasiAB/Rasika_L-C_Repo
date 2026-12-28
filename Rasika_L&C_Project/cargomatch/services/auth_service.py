@@ -1,8 +1,10 @@
 import logging
 
 from cargomatch.errors import AuthenticationError, DuplicateError, NotFoundError
+from cargomatch.models.fleet import NewDriver
 from cargomatch.models.user import (
     ADMIN,
+    DRIVER,
     PROVIDER,
     SHIPPER,
     AdminAccount,
@@ -48,6 +50,12 @@ class AuthService:
             require_text(details.business_name, "Business name"),
         )
         logger.info("Registered provider %s", saved.phone)
+        return _session(saved)
+
+    def register_driver(self, details: NewDriver) -> Session:
+        user = self._new_user(details.name, details.phone, details.password, DRIVER)
+        saved = self._users.save_driver(user)
+        logger.info("Registered driver %s", saved.phone)
         return _session(saved)
 
     def login(self, phone: str, password: str) -> Session:

@@ -52,6 +52,21 @@ class TripService:
     def list_trips(self, provider_id: int) -> list[Trip]:
         return self._trips.list_for_provider(provider_id)
 
+    def driver_trips(self, driver_id: int) -> list[Trip]:
+        return self._trips.list_for_driver(driver_id)
+
+    def owned_trip(self, provider_id: int, trip_id: int) -> Trip:
+        trip = self._trips.find_by_id(trip_id)
+        if trip.provider_id != provider_id:
+            raise ForbiddenError("You can use only your own trips")
+        return trip
+
+    def assigned_trip(self, driver_id: int, trip_id: int) -> Trip:
+        trip = self._trips.find_by_id(trip_id)
+        if trip.driver_id != driver_id:
+            raise ForbiddenError("You can use only trips assigned to you")
+        return trip
+
     def _owned_vehicle(self, provider_id: int, registration_number: str) -> Vehicle:
         vehicle = self._fleet.find_vehicle_by_registration(
             require_text(registration_number, "Registration number").upper()

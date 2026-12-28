@@ -20,6 +20,7 @@ from cargomatch.services.matching_service import MatchingService
 from cargomatch.services.shipment_service import ShipmentService
 from cargomatch.services.trip_service import TripService
 from cargomatch.services.verification_service import VerificationService
+from tests.drivers import accept_delivery, add_linked_driver, save_driver_licence
 from tests.fakes import (
     FakeBookingRepository,
     FakeDocumentRepository,
@@ -87,7 +88,8 @@ class BookingServiceTest(unittest.TestCase):
             self.provider_id,
             NewVehicle("MH12AB1234", "closed", "5000"),
         )
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
@@ -136,7 +138,8 @@ class BookingServiceTest(unittest.TestCase):
         with self.assertRaises(EligibilityError):
             self.booking.shared_contacts(self.shipper_id, booking.id)
 
-        confirmed = self.booking.confirm(self.shipper_id, booking.id)
+        self.booking.confirm(self.shipper_id, booking.id)
+        confirmed = accept_delivery(self.bookings, booking.id)
         contacts = self.booking.shared_contacts(self.shipper_id, confirmed.id)
         driver_contacts = self.booking.shared_contacts(self.driver_id, confirmed.id)
 
@@ -201,9 +204,10 @@ class BookingServiceTest(unittest.TestCase):
                     FUTURE,
                 ),
             )
-        self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", FUTURE),
+        save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", FUTURE),
         )
         vehicle = self.fleet_repo.find_vehicle_by_registration("MH12AB1234")
         for document in self.documents.list_vehicle_documents(vehicle.id):

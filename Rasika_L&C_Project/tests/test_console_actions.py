@@ -11,6 +11,7 @@ from cargomatch.services.auth_service import AuthService
 from cargomatch.services.fleet_service import FleetService
 from cargomatch.services.trip_service import TripService
 from cargomatch.services.verification_service import VerificationService
+from tests.drivers import add_linked_driver, save_driver_licence
 from tests.fakes import (
     FakeDocumentRepository,
     FakeFleetRepository,
@@ -39,7 +40,8 @@ class ConsoleActionTest(unittest.TestCase):
             self.session.user_id,
             NewVehicle("MH12AB1234", "closed", "5000"),
         )
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.session.user_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
@@ -110,9 +112,10 @@ class ConsoleActionTest(unittest.TestCase):
                 self.session.user_id,
                 VehicleDocumentDetails("MH12AB1234", document_type, f"{document_type}-1", expiry),
             )
-        self.fleet.save_licence(
-            self.session.user_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", expiry),
+        save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", expiry),
         )
 
     def _run_provider(self, answers) -> str:

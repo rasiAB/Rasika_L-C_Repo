@@ -44,6 +44,12 @@ class RatingService:
             )
         raise DuplicateError("Rating", str(booking_id))
 
+    def score_given(self, rater_id: int, booking_id: int) -> int | None:
+        try:
+            return self._ratings.find_by_booking_and_rater(booking_id, rater_id).score
+        except NotFoundError:
+            return None
+
     def provider_performance(self, provider_id: int) -> ProviderPerformance:
         ratings = self._ratings.list_for_ratee(provider_id)
         completed = self._bookings.list_completed_for_provider(provider_id)

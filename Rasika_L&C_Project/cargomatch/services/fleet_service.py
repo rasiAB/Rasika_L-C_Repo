@@ -10,21 +10,18 @@ from cargomatch.models.fleet import (
     Driver,
     DriverLicence,
     LicenceDetails,
-    NewDriver,
     NewVehicle,
     Vehicle,
     VehicleDocument,
     VehicleDocumentDetails,
 )
-from cargomatch.models.user import DRIVER, User
+from cargomatch.models.user import PROVIDER
 from cargomatch.repositories.document_repository import DocumentRepository
 from cargomatch.repositories.fleet_repository import FleetRepository
 from cargomatch.repositories.user_repository import UserRepository
-from cargomatch.services.passwords import hash_password
 from cargomatch.services.validation import (
     require_choice,
     require_date,
-    require_password,
     require_phone,
     require_positive_number,
     require_text,
@@ -62,28 +59,6 @@ class FleetService:
     def list_vehicles(self, provider_id: int) -> list[Vehicle]:
         return self._fleet.list_vehicles(provider_id)
 
-    def add_driver(self, provider_id: int, details: NewDriver) -> Driver:
-        phone = require_phone(details.phone)
-        if self._users.phone_exists(phone):
-            raise DuplicateError("Phone", phone)
-        password_hash, salt = hash_password(require_password(details.password))
-        user = User(
-            id=0,
-            name=require_text(details.name, "Name"),
-            phone=phone,
-            password_hash=password_hash,
-            password_salt=salt,
-            role=DRIVER,
-        )
-        saved = self._users.save_driver(user, provider_id)
-        logger.info("Provider %s added driver %s", provider_id, saved.phone)
-        return Driver(
-            user_id=saved.id,
-            provider_id=provider_id,
-            name=saved.name,
-            phone=saved.phone,
-        )
-
     def list_drivers(self, provider_id: int) -> list[Driver]:
         return self._fleet.list_drivers(provider_id)
 
@@ -116,8 +91,8 @@ class FleetService:
         )
         return saved
 
-    def save_licence(self, provider_id: int, details: LicenceDetails) -> DriverLicence:
-        driver = self._owned_driver(provider_id, details.driver_phone)
+    def save_licence(self, driver_id: int, details: LicenceDetails) -> DriverLicence:
+        driver = self._fleet.find_driver_by_id(driver_id)
         licence_number = require_text(details.licence_number, "Licence number").upper()
         self._ensure_licence_number_available(driver.user_id, licence_number)
         licence_id = self._existing_licence_id(driver.user_id)
@@ -140,6 +115,12 @@ class FleetService:
     def driver_licence(self, provider_id: int, driver_phone: str) -> DriverLicence:
         driver = self._owned_driver(provider_id, driver_phone)
         return self._documents.find_licence_by_driver(driver.user_id)
+
+    def employer_of(self, driver_id: int) -> str:
+        driver = self._fleet.find_driver_by_id(driver_id)
+        if driver.provider_id is None:
+            return ""
+        return self._users.business_name(driver.provider_id, PROVIDER)
 
     def driver_licence_for_self(self, driver_id: int) -> DriverLicence:
         self._fleet.find_driver_by_id(driver_id)

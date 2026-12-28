@@ -24,9 +24,9 @@ class BookingRepository:
                     INSERT INTO bookings (
                         trip_id, shipment_id, status, hold_expires_at,
                         pickup_otp, delivery_otp, estimated_cost,
-                        extra_distance_km, earliest_pickup
+                        extra_distance_km, earliest_pickup, pickup_option
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING *
                     """,
                     (
@@ -39,6 +39,7 @@ class BookingRepository:
                         booking.estimated_cost,
                         booking.extra_distance_km,
                         booking.earliest_pickup,
+                        booking.pickup_option,
                     ),
                 )
                 row = cursor.fetchone()
@@ -183,6 +184,7 @@ class BookingRepository:
         pickup_otp: str,
         delivery_otp: str,
         commit: bool = True,
+        response_due_at: datetime | None = None,
     ) -> Booking:
         try:
             with self._connection.cursor() as cursor:
@@ -191,11 +193,13 @@ class BookingRepository:
                     UPDATE bookings
                     SET status = 'confirmed',
                         pickup_otp = %s,
-                        delivery_otp = %s
+                        delivery_otp = %s,
+                        driver_response = 'pending',
+                        response_due_at = %s
                     WHERE id = %s
                     RETURNING *
                     """,
-                    (pickup_otp, delivery_otp, booking_id),
+                    (pickup_otp, delivery_otp, response_due_at, booking_id),
                 )
                 row = cursor.fetchone()
             if commit:
@@ -206,6 +210,46 @@ class BookingRepository:
         if row is None:
             raise NotFoundError("Booking", str(booking_id))
         return _booking_from_row(row)
+
+    def respond(
+        self,
+        booking_id: int,
+        response: str,
+        status: str,
+        commit: bool = True,
+    ) -> Booking:
+        try:
+            with self._connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE bookings
+                    SET driver_response = %s, status = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (response, status, booking_id),
+                )
+                row = cursor.fetchone()
+            if commit:
+                self._connection.commit()
+        except psycopg.Error as error:
+            self._connection.rollback()
+            raise DatabaseError("Could not update booking") from error
+        if row is None:
+            raise NotFoundError("Booking", str(booking_id))
+        return _booking_from_row(row)
+
+    def list_overdue_responses(self, now: datetime) -> list[Booking]:
+        return self._list(
+            """
+            SELECT * FROM bookings
+            WHERE status = 'confirmed'
+              AND driver_response = 'pending'
+              AND response_due_at <= %s
+            ORDER BY id
+            """,
+            (now,),
+        )
 
     def update_earliest_pickup(
         self,
@@ -271,4 +315,7 @@ def _booking_from_row(row: dict) -> Booking:
         estimated_cost=Decimal(row["estimated_cost"]),
         extra_distance_km=Decimal(row["extra_distance_km"]),
         earliest_pickup=row["earliest_pickup"],
+        pickup_option=row["pickup_option"],
+        driver_response=row["driver_response"],
+        response_due_at=row["response_due_at"],
     )

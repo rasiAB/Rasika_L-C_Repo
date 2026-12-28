@@ -38,6 +38,10 @@ class TravelTest(unittest.TestCase):
         self.assertGreater(distance_km("Mumbai", "Mumbai Far"), DETOUR_LIMIT_KM)
         self.assertGreater(distance_km("Mumbai", "Pune"), DETOUR_LIMIT_KM)
 
+    def test_chennai_outskirts_are_near_chennai(self) -> None:
+        self.assertLessEqual(distance_km("Chennai", "Chennai Outskirts"), DETOUR_LIMIT_KM)
+        self.assertGreater(distance_km("Chennai", "Bengaluru"), DETOUR_LIMIT_KM)
+
 
 if __name__ == "__main__":
     unittest.main()

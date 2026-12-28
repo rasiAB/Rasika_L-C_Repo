@@ -4,6 +4,7 @@ from decimal import Decimal
 from cargomatch.errors import NotFoundError
 from cargomatch.models.booking import Match
 from cargomatch.models.fleet import Vehicle
+from cargomatch.models.pricing import PickupChoices
 from cargomatch.models.shipment import Shipment
 from cargomatch.models.trip import Trip
 from cargomatch.repositories.booking_repository import BookingRepository
@@ -13,18 +14,11 @@ from cargomatch.repositories.shipment_repository import ShipmentRepository
 from cargomatch.repositories.trip_repository import TripRepository
 from cargomatch.services.hold_service import HoldService
 from cargomatch.services.papers import papers_are_ready
+from cargomatch.services.pickup import pickup_choices, preferred_time
+from cargomatch.services.pricing import price_for
 from cargomatch.services.ranking import rank_matches
 from cargomatch.services.travel import distance_km, travel_minutes
-from config import (
-    ALLOWED_VEHICLE_TYPES,
-    BASE_FARE,
-    BUFFER_MINUTES,
-    DETOUR_LIMIT_KM,
-    OUTSKIRTS_RATE_PER_KM,
-    RATE_PER_KG,
-    RATE_PER_KM,
-    ROAD_FACTOR,
-)
+from config import ALLOWED_VEHICLE_TYPES, BUFFER_MINUTES, DETOUR_LIMIT_KM
 
 
 class MatchingService:
@@ -56,17 +50,34 @@ class MatchingService:
                 matches.append(match)
         return rank_matches(matches, self._shipments)
 
+    def offers_for_shipment(
+        self,
+        shipment_id: int,
+        preferred: str = "",
+    ) -> list[tuple[Match, PickupChoices]]:
+        shipment = self._shipments.find_by_id(shipment_id)
+        chosen = preferred_time(
+            preferred,
+            shipment.pickup_window_start,
+            shipment.pickup_window_end,
+        )
+        return [
+            (match, pickup_choices(match, chosen))
+            for match in self.matches_for_shipment(shipment_id)
+        ]
+
     def trip_matches_shipment(
         self,
         trip_id: int,
         shipment_id: int,
         release_holds: bool = True,
+        buffered: bool = True,
     ) -> Match | None:
         if release_holds:
             self._holds.release_expired()
         trip = self._trips.find_by_id(trip_id)
         shipment = self._shipments.find_by_id(shipment_id)
-        return self._match(trip, shipment)
+        return self._match(trip, shipment, buffered)
 
     def return_loads_for_trip(self, trip_id: int) -> list[Match]:
         self._holds.release_expired()
@@ -78,7 +89,15 @@ class MatchingService:
                 matches.append(match)
         return rank_matches(matches, self._shipments)
 
-    def _match(self, trip: Trip, shipment: Shipment) -> Match | None:
+    def shipment_for(self, shipment_id: int) -> Shipment:
+        return self._shipments.find_by_id(shipment_id)
+
+    def _match(
+        self,
+        trip: Trip,
+        shipment: Shipment,
+        buffered: bool = True,
+    ) -> Match | None:
         vehicle = self._fleet.find_vehicle_by_id(trip.vehicle_id)
         driver = self._fleet.find_driver_by_id(trip.driver_id)
         if not papers_are_ready(self._documents, vehicle, driver):
@@ -91,13 +110,14 @@ class MatchingService:
         free = vehicle.capacity_kg - self._used_capacity(trip.id, shipment)
         if shipment.weight_kg > free:
             return None
-        reach = _reach_time(trip, shipment)
-        if reach > shipment.pickup_window_end:
+        reach = _reach_time(trip, shipment, BUFFER_MINUTES)
+        unbuffered = _reach_time(trip, shipment, 0)
+        deadline_reach = reach if buffered else unbuffered
+        if deadline_reach > shipment.pickup_window_end:
             return None
         earliest = max(reach, shipment.pickup_window_start)
-        if earliest > shipment.pickup_window_end:
-            return None
         extra = detour if detour > 0 else Decimal("0")
+        price = price_for(shipment, vehicle.vehicle_type, extra)
         return Match(
             trip_id=trip.id,
             shipment_id=shipment.id,
@@ -108,10 +128,14 @@ class MatchingService:
             reach_time=reach,
             detour_km=detour,
             extra_distance_km=extra,
-            estimated_cost=_estimated_cost(shipment, extra),
+            estimated_cost=price.total,
             free_capacity_kg=free,
             utilisation=_utilisation(vehicle, free, shipment),
             reasons=_reasons(vehicle, shipment, detour, earliest),
+            vehicle_type=vehicle.vehicle_type,
+            driver_name=driver.name,
+            unbuffered_reach_time=unbuffered,
+            price=price,
         )
 
     def _used_capacity(self, trip_id: int, shipment: Shipment) -> Decimal:
@@ -130,21 +154,12 @@ def _type_suits(vehicle: Vehicle, shipment: Shipment) -> bool:
     return vehicle.vehicle_type in allowed
 
 
-def _reach_time(trip: Trip, shipment: Shipment) -> datetime:
+def _reach_time(trip: Trip, shipment: Shipment, buffer_minutes: int) -> datetime:
     ready = trip.arrival_time + timedelta(
-        minutes=trip.unload_minutes + trip.delay_minutes + BUFFER_MINUTES
+        minutes=trip.unload_minutes + trip.delay_minutes + buffer_minutes
     )
     travel = travel_minutes(trip.drop_point, shipment.pickup_location, ready)
     return ready + timedelta(minutes=travel)
-
-
-def _estimated_cost(shipment: Shipment, extra_km: Decimal) -> Decimal:
-    haul = Decimal(str(distance_km(shipment.pickup_location, shipment.drop_location)))
-    haul_cost = haul * Decimal(str(ROAD_FACTOR)) * Decimal(RATE_PER_KM)
-    weight_cost = shipment.weight_kg * Decimal(str(RATE_PER_KG))
-    extra_cost = extra_km * Decimal(OUTSKIRTS_RATE_PER_KM)
-    total = Decimal(BASE_FARE) + haul_cost + weight_cost + extra_cost
-    return total.quantize(Decimal("0.01"))
 
 
 def _utilisation(vehicle: Vehicle, free: Decimal, shipment: Shipment) -> Decimal:

@@ -21,6 +21,7 @@ from cargomatch.services.shipment_service import ShipmentService
 from cargomatch.services.tracking_service import TrackingService
 from cargomatch.services.trip_service import TripService
 from cargomatch.services.verification_service import VerificationService
+from tests.drivers import accept_delivery, add_linked_driver, save_driver_licence
 from tests.fakes import (
     FakeBookingRepository,
     FakeDocumentRepository,
@@ -93,7 +94,8 @@ class TrackingServiceTest(unittest.TestCase):
             self.provider_id,
             NewVehicle("MH12AB1234", "closed", "5000"),
         )
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
@@ -108,9 +110,10 @@ class TrackingServiceTest(unittest.TestCase):
                     FUTURE,
                 ),
             )
-        self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", FUTURE),
+        save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", FUTURE),
         )
         vehicle = self.fleet_repo.find_vehicle_by_registration("MH12AB1234")
         for document in self.documents.list_vehicle_documents(vehicle.id):
@@ -141,10 +144,11 @@ class TrackingServiceTest(unittest.TestCase):
             ),
         )
         held = self.booking.hold(self.shipper_id, shipment.id, self.trip.id)
-        self.confirmed = self.booking.confirm(self.shipper_id, held.id)
+        self.booking.confirm(self.shipper_id, held.id)
+        self.confirmed = accept_delivery(self.bookings, held.id)
         self.shipment_id = shipment.id
 
-    def test_shipper_sees_four_digit_otps_after_confirm(self) -> None:
+    def test_shipper_sees_four_digit_otps_after_acceptance(self) -> None:
         pickup_otp, delivery_otp = self.tracking.otps_for_shipper(
             self.shipper_id,
             self.confirmed.id,

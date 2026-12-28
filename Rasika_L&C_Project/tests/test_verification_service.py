@@ -14,6 +14,7 @@ from cargomatch.models.user import NewProvider
 from cargomatch.services.auth_service import AuthService
 from cargomatch.services.fleet_service import FleetService
 from cargomatch.services.verification_service import VerificationService
+from tests.drivers import add_linked_driver, save_driver_licence
 from tests.fakes import FakeDocumentRepository, FakeFleetRepository, FakeUserRepository
 
 FUTURE = (date.today() + timedelta(days=365)).isoformat()
@@ -36,7 +37,8 @@ class VerificationServiceTest(unittest.TestCase):
             self.provider_id,
             NewVehicle("MH12AB1234", "closed", "5000"),
         )
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
@@ -71,18 +73,20 @@ class VerificationServiceTest(unittest.TestCase):
             self.verification.verify_vehicle_document(document.id)
 
     def test_cannot_verify_expired_licence(self) -> None:
-        licence = self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", PAST),
+        licence = save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", PAST),
         )
 
         with self.assertRaises(EligibilityError):
             self.verification.verify_licence(licence.id)
 
     def test_verifies_unexpired_licence(self) -> None:
-        licence = self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", FUTURE),
+        licence = save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", FUTURE),
         )
 
         verified = self.verification.verify_licence(licence.id)
@@ -100,9 +104,10 @@ class VerificationServiceTest(unittest.TestCase):
         self.assertEqual(pending[0].registration_number, "MH12AB1234")
 
     def test_pending_licence_includes_driver_phone(self) -> None:
-        self.fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", FUTURE),
+        save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", FUTURE),
         )
 
         pending = self.verification.pending_licences()

@@ -9,6 +9,7 @@ from cargomatch.console.menus import (
 )
 from cargomatch.console.prompts import ask_parsed, ask_parsed_password, ask_password, choose
 from cargomatch.errors import CargoMatchError, FormCancelled, ValidationError
+from cargomatch.models.fleet import NewDriver
 from cargomatch.models.user import (
     ADMIN,
     DRIVER,
@@ -23,6 +24,7 @@ from cargomatch.repositories.connection import apply_schema, connect
 from cargomatch.repositories.document_repository import DocumentRepository
 from cargomatch.repositories.event_repository import EventRepository
 from cargomatch.repositories.fleet_repository import FleetRepository
+from cargomatch.repositories.join_request_repository import JoinRequestRepository
 from cargomatch.repositories.notification_repository import NotificationRepository
 from cargomatch.repositories.rating_repository import RatingRepository
 from cargomatch.repositories.shipment_repository import ShipmentRepository
@@ -32,9 +34,11 @@ from cargomatch.services.auth_service import AuthService
 from cargomatch.services.booking_service import BookingService
 from cargomatch.services.consolidation_service import ConsolidationService
 from cargomatch.services.delay_service import DelayService
+from cargomatch.services.delivery_service import DeliveryService
 from cargomatch.services.expiry_alert_service import ExpiryAlertService
 from cargomatch.services.fleet_service import FleetService
 from cargomatch.services.hold_service import HoldService
+from cargomatch.services.join_service import JoinService
 from cargomatch.services.matching_service import MatchingService
 from cargomatch.services.rating_service import RatingService
 from cargomatch.services.shipment_service import ShipmentService
@@ -49,6 +53,7 @@ logger = logging.getLogger(__name__)
 GUEST_OPTIONS = (
     "Register as shipper",
     "Register as provider",
+    "Register as driver",
     "Log in",
     "Exit",
 )
@@ -71,7 +76,11 @@ class App:
         ratings: RatingService,
         bookings: BookingRepository,
         shipment_repo: ShipmentRepository,
+        joins: JoinService,
+        deliveries: DeliveryService,
     ) -> None:
+        self.joins = joins
+        self.deliveries = deliveries
         self.auth = auth
         self.fleet = fleet
         self.shipments = shipments
@@ -90,7 +99,7 @@ class App:
 
 def run() -> None:
     try:
-        app, connection = _start()
+        app, connection = start_app()
     except CargoMatchError as error:
         logger.error("%s", error)
         print(error)
@@ -102,7 +111,7 @@ def run() -> None:
         connection.close()
 
 
-def _start():
+def start_app():
     settings = load_database_settings()
     admin = load_admin_account()
     connection = connect(settings)
@@ -118,7 +127,16 @@ def _start():
     ratings_repo = RatingRepository(connection)
     auth = AuthService(users)
     auth.seed_admin(admin)
-    holds = HoldService(booking_repo, shipment_repo, _now)
+    deliveries = DeliveryService(
+        trip_repo,
+        shipment_repo,
+        booking_repo,
+        events,
+        notifications,
+        _now,
+    )
+    joins = JoinService(users, fleet_repo, JoinRequestRepository(connection), notifications)
+    holds = HoldService(booking_repo, shipment_repo, _now, deliveries)
     matching = MatchingService(
         trip_repo,
         shipment_repo,
@@ -152,6 +170,7 @@ def _start():
             holds,
             _now,
             events,
+            notifications=notifications,
         ),
         TrackingService(trip_repo, shipment_repo, booking_repo, events),
         DelayService(
@@ -166,6 +185,8 @@ def _start():
         RatingService(booking_repo, shipment_repo, trip_repo, ratings_repo),
         booking_repo,
         shipment_repo,
+        joins,
+        deliveries,
     )
     return app, connection
 
@@ -193,7 +214,25 @@ def _handle_guest_choice(app: App, choice: str) -> Session:
         return _register_shipper(app.auth)
     if choice == "Register as provider":
         return _register_provider(app.auth)
+    if choice == "Register as driver":
+        return _register_driver(app.auth)
     return _login(app.auth)
+
+
+def _register_driver(auth: AuthService) -> Session:
+    while True:
+        try:
+            session = auth.register_driver(
+                NewDriver(
+                    str(ask_parsed("Name", lambda value: require_text(value, "Name"))),
+                    str(ask_parsed("Phone", require_phone)),
+                    str(ask_parsed_password("Password", require_password)),
+                )
+            )
+            print("Driver registered")
+            return session
+        except ValidationError as error:
+            print(error)
 
 
 def _register_shipper(auth: AuthService) -> Session:

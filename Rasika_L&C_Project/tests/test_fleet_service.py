@@ -13,6 +13,7 @@ from cargomatch.models.fleet import (
 from cargomatch.models.user import NewProvider
 from cargomatch.services.auth_service import AuthService
 from cargomatch.services.fleet_service import FleetService
+from tests.drivers import add_linked_driver, save_driver_licence
 from tests.fakes import FakeDocumentRepository, FakeFleetRepository, FakeUserRepository
 
 FUTURE = (date.today() + timedelta(days=365)).isoformat()
@@ -60,14 +61,15 @@ class FleetServiceTest(unittest.TestCase):
                 NewVehicle("MH12AB1234", "open", "3000"),
             )
 
-    def test_adds_driver_account(self) -> None:
-        driver = self.fleet.add_driver(
+    def test_lists_only_the_providers_own_drivers(self) -> None:
+        driver = add_linked_driver(
+            self.fleet,
             self.provider.user_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
 
-        self.assertEqual(driver.provider_id, self.provider.user_id)
-        self.assertEqual(self.users.find_by_phone("9444444444").role, "driver")
+        self.assertEqual(self.fleet.list_drivers(self.provider.user_id), [driver])
+        self.assertEqual(self.fleet.list_drivers(self.other.user_id), [])
 
     def test_new_vehicle_document_starts_pending(self) -> None:
         self.fleet.add_vehicle(
@@ -114,54 +116,63 @@ class FleetServiceTest(unittest.TestCase):
             )
 
     def test_new_licence_starts_pending(self) -> None:
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider.user_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
 
-        licence = self.fleet.save_licence(
-            self.provider.user_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", FUTURE),
+        licence = save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", FUTURE),
         )
 
         self.assertEqual(licence.status, PENDING)
 
     def test_updated_licence_returns_to_pending(self) -> None:
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider.user_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
-        saved = self.fleet.save_licence(
-            self.provider.user_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", FUTURE),
+        saved = save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", FUTURE),
         )
         saved.status = VERIFIED
 
-        updated = self.fleet.save_licence(
-            self.provider.user_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", FUTURE),
+        updated = save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", FUTURE),
         )
 
         self.assertEqual(updated.status, PENDING)
 
     def test_rejects_duplicate_licence_number(self) -> None:
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider.user_id,
             NewDriver("Suresh", "9444444444", "secret1"),
         )
-        self.fleet.add_driver(
+        add_linked_driver(
+            self.fleet,
             self.provider.user_id,
             NewDriver("Kiran", "9555555555", "secret1"),
         )
-        self.fleet.save_licence(
-            self.provider.user_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", FUTURE),
+        save_driver_licence(
+            self.fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", FUTURE),
         )
 
         with self.assertRaises(DuplicateError):
-            self.fleet.save_licence(
-                self.provider.user_id,
-                LicenceDetails("9555555555", "MH1420110012345", "HMV", FUTURE),
+            save_driver_licence(
+                self.fleet,
+                "9555555555",
+                LicenceDetails("MH1420110012345", "HMV", FUTURE),
             )
 
 

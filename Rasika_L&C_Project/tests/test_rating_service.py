@@ -23,6 +23,7 @@ from cargomatch.services.shipment_service import ShipmentService
 from cargomatch.services.tracking_service import TrackingService
 from cargomatch.services.trip_service import TripService
 from cargomatch.services.verification_service import VerificationService
+from tests.drivers import accept_delivery, add_linked_driver, save_driver_licence
 from tests.fakes import (
     FakeBookingRepository,
     FakeDocumentRepository,
@@ -95,7 +96,7 @@ class RatingServiceTest(unittest.TestCase):
         self.other_id = other.user_id
         self.provider_id = provider.user_id
         fleet.add_vehicle(self.provider_id, NewVehicle("MH12AB1234", "closed", "5000"))
-        fleet.add_driver(self.provider_id, NewDriver("Suresh", "9444444444", "secret1"))
+        add_linked_driver(fleet, self.provider_id, NewDriver("Suresh", "9444444444", "secret1"))
         driver_id = self.fleet_repo.find_driver_by_phone("9444444444").user_id
         for document_type in VEHICLE_DOCUMENT_TYPES:
             fleet.save_vehicle_document(
@@ -107,9 +108,10 @@ class RatingServiceTest(unittest.TestCase):
                     FUTURE,
                 ),
             )
-        fleet.save_licence(
-            self.provider_id,
-            LicenceDetails("9444444444", "MH1420110012345", "HMV", FUTURE),
+        save_driver_licence(
+            fleet,
+            "9444444444",
+            LicenceDetails("MH1420110012345", "HMV", FUTURE),
         )
         vehicle = self.fleet_repo.find_vehicle_by_registration("MH12AB1234")
         for document in documents.list_vehicle_documents(vehicle.id):
@@ -140,7 +142,8 @@ class RatingServiceTest(unittest.TestCase):
             ),
         )
         held = booking_service.hold(self.shipper_id, shipment.id, trip.id)
-        self.confirmed = booking_service.confirm(self.shipper_id, held.id)
+        booking_service.confirm(self.shipper_id, held.id)
+        self.confirmed = accept_delivery(self.bookings, held.id)
         self.tracking = tracking
         self.driver_id = driver_id
 

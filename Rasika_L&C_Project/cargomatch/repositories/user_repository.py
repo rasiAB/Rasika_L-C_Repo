@@ -67,7 +67,7 @@ class UserRepository:
         )
         return saved
 
-    def save_driver(self, user: User, provider_id: int) -> User:
+    def save_driver(self, user: User, provider_id: int | None = None) -> User:
         saved = self._insert_user(user)
         self._execute(
             "INSERT INTO drivers (user_id, provider_id) VALUES (%s, %s)",

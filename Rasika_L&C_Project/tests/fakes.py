@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from cargomatch.errors import DuplicateError, NotFoundError
 from cargomatch.models.booking import Booking
+from cargomatch.models.join_request import JoinRequest
 from cargomatch.models.notification import Notification
 from cargomatch.models.rating import Rating
 from cargomatch.models.fleet import (
@@ -24,7 +25,7 @@ class FakeUserRepository:
     def __init__(self) -> None:
         self._users: list[User] = []
         self._business_names: dict[int, str] = {}
-        self._driver_providers: dict[int, int] = {}
+        self._driver_providers: dict[int, int | None] = {}
         self._next_id = 1
 
     def find_by_phone(self, phone: str) -> User:
@@ -65,12 +66,15 @@ class FakeUserRepository:
         self._business_names[saved.id] = business_name
         return saved
 
-    def save_driver(self, user: User, provider_id: int) -> User:
+    def save_driver(self, user: User, provider_id: int | None = None) -> User:
         saved = self._store(user)
         self._driver_providers[saved.id] = provider_id
         return saved
 
-    def driver_provider_id(self, driver_id: int) -> int:
+    def link_driver(self, driver_id: int, provider_id: int) -> None:
+        self._driver_providers[driver_id] = provider_id
+
+    def driver_provider_id(self, driver_id: int) -> int | None:
         if driver_id not in self._driver_providers:
             raise NotFoundError("Driver", str(driver_id))
         return self._driver_providers[driver_id]
@@ -327,6 +331,9 @@ class FakeTripRepository:
     def list_for_provider(self, provider_id: int) -> list[Trip]:
         return [trip for trip in self._trips if trip.provider_id == provider_id]
 
+    def list_for_driver(self, driver_id: int) -> list[Trip]:
+        return [trip for trip in self._trips if trip.driver_id == driver_id]
+
     def find_by_id(self, trip_id: int) -> Trip:
         for trip in self._trips:
             if trip.id == trip_id:
@@ -363,8 +370,13 @@ class FakeTripRepository:
 
 
 class FakeBookingRepository:
-    def __init__(self, shipments: FakeShipmentRepository) -> None:
+    def __init__(
+        self,
+        shipments: FakeShipmentRepository,
+        trips: FakeTripRepository | None = None,
+    ) -> None:
         self._shipments = shipments
+        self._trips = trips
         self._bookings: list[Booking] = []
         self._next_id = 1
 
@@ -396,18 +408,29 @@ class FakeBookingRepository:
         ]
 
     def list_for_driver(self, driver_id: int) -> list[Booking]:
-        return list(self._bookings)
+        if self._trips is None:
+            return list(self._bookings)
+        return [
+            booking
+            for booking in self._bookings
+            if self._trips.find_by_id(booking.trip_id).driver_id == driver_id
+        ]
 
     def list_for_provider(self, provider_id: int) -> list[Booking]:
-        return list(self._bookings)
+        if self._trips is None:
+            return list(self._bookings)
+        return [
+            booking
+            for booking in self._bookings
+            if self._trips.find_by_id(booking.trip_id).provider_id == provider_id
+        ]
 
     def list_completed_for_provider(self, provider_id: int) -> list[Booking]:
-        completed = []
-        for booking in self._bookings:
-            if booking.status != "completed":
-                continue
-            completed.append(booking)
-        return completed
+        return [
+            booking
+            for booking in self.list_for_provider(provider_id)
+            if booking.status == "completed"
+        ]
 
     def list_expired_holds(self, now: datetime) -> list[Booking]:
         return [
@@ -447,12 +470,28 @@ class FakeBookingRepository:
         pickup_otp: str,
         delivery_otp: str,
         commit: bool = True,
+        response_due_at: datetime | None = None,
     ) -> Booking:
         booking = self.find_by_id(booking_id)
         booking.status = "confirmed"
         booking.pickup_otp = pickup_otp
         booking.delivery_otp = delivery_otp
+        booking.driver_response = "pending"
+        booking.response_due_at = response_due_at
         return booking
+
+    def respond(self, booking_id: int, response: str, status: str, commit: bool = True) -> Booking:
+        booking = self.find_by_id(booking_id)
+        booking.driver_response = response
+        booking.status = status
+        return booking
+
+    def list_overdue_responses(self, now: datetime) -> list[Booking]:
+        return [
+            booking
+            for booking in self._bookings
+            if booking.awaiting_driver and booking.response_due_at <= now
+        ]
 
     def update_earliest_pickup(
         self,
@@ -504,6 +543,49 @@ class FakeNotificationRepository:
             for notification in self._notifications
             if notification.user_id == user_id
         ]
+
+
+    def mark_read(self, notification_id: int) -> Notification:
+        note = next(item for item in self._notifications if item.id == notification_id)
+        note.is_read = True
+        return note
+
+
+class FakeJoinRequestRepository:
+    def __init__(self, users: FakeUserRepository) -> None:
+        self._users = users
+        self._requests: list[JoinRequest] = []
+
+    def save(self, request: JoinRequest) -> JoinRequest:
+        saved = copy(request)
+        saved.id = len(self._requests) + 1
+        self._requests.append(saved)
+        return saved
+
+    def find_by_id(self, request_id: int) -> JoinRequest:
+        for request in self._requests:
+            if request.id == request_id:
+                return request
+        raise NotFoundError("Join request", str(request_id))
+
+    def list_pending_for_driver(self, driver_id: int) -> list[JoinRequest]:
+        return [r for r in self._requests if r.driver_id == driver_id and r.status == "pending"]
+
+    def list_pending_for_provider(self, provider_id: int) -> list[JoinRequest]:
+        return [r for r in self._requests if r.provider_id == provider_id and r.status == "pending"]
+
+    def decline(self, request_id: int) -> JoinRequest:
+        request = self.find_by_id(request_id)
+        request.status = "declined"
+        return request
+
+    def accept(self, request: JoinRequest) -> bool:
+        if self._users.driver_provider_id(request.driver_id) is not None:
+            return False
+        self._users.link_driver(request.driver_id, request.provider_id)
+        for other in self.list_pending_for_driver(request.driver_id):
+            other.status = "accepted" if other.id == request.id else "declined"
+        return True
 
 
 class FakeRatingRepository:

@@ -60,6 +60,18 @@ class TripRepository:
             raise DatabaseError("Could not read trips") from error
         return [_trip_from_row(row) for row in rows]
 
+    def list_for_driver(self, driver_id: int) -> list[Trip]:
+        try:
+            with self._connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT * FROM trips WHERE driver_id = %s ORDER BY id",
+                    (driver_id,),
+                )
+                rows = cursor.fetchall()
+        except psycopg.Error as error:
+            raise DatabaseError("Could not read trips") from error
+        return [_trip_from_row(row) for row in rows]
+
     def find_by_id(self, trip_id: int) -> Trip:
         try:
             with self._connection.cursor() as cursor:
